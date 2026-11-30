@@ -576,9 +576,11 @@ class DataAggregator:
 
         # === B509: Direct Room Temp (Primary Source) ===
         elif msg.name == "room_temp" and len(data) >= 2:
-            if msg.source == 0x10 and data[0] != 0xFF:
+            # The captured Thelia/MiPro installation sends its room reading
+            # from address 0x00; other MiPro installations use 0x10.
+            if msg.source in (0x00, 0x10) and msg.destination == 0x08 and data[0] != 0xFF:
                 self._set_sensor("boiler.room_temperature", data[0] / 2.0, "Â°C", ts,
-                               "Room Temperature (Controller)", min_v=1.0, max_v=40.0)
+                               "Room Temperature (MiPro/controller)", min_v=1.0, max_v=40.0)
                 self._set_sensor("mipro.room_temperature", data[0] / 2.0, "Â°C", ts,
                                "Room Temperature (MiPro)", min_v=1.0, max_v=40.0)
             elif msg.source == 0x08:
