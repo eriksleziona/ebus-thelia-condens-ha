@@ -4,6 +4,8 @@ Thelia boiler parser and sensor aggregator.
 
 import logging
 import json
+import math
+import struct
 from typing import Dict, Any, Optional, List, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -471,7 +473,11 @@ class DataAggregator:
 
             elif query_type == 0 and len(resp) >= 8:
                 # Type 0: Status/Pressure/State
-                self._last_status_at = ts
+                # A short/empty response is not evidence that the boiler's status
+                # was refreshed. Keep the stale timer running until at least one
+                # status field contains a real value.
+                if any(resp[index] != 0xFF for index in (2, 3, 4, 7)):
+                    self._last_status_at = ts
 
                 # --- FIX: Only accept Room Temp from Boiler if > 1.0 (Ignores 0.0) ---
                 if resp[3] != 0xFF:
@@ -534,6 +540,10 @@ class DataAggregator:
                 if len(resp) >= 5 and resp[4] != 0xFF:
                     self._set_sensor("boiler.b511_q2_byte4_raw", resp[4], "", ts, "Raw B511/Q2 byte 4")
 
+        # === B516: Energy statistics ===
+        elif msg.name == "energy_statistics":
+            self._extract_energy_statistics(data, resp, ts)
+
         # === B512: INSTANT WRITE COMMAND ===
         elif msg.name == "param_write" and len(data) >= 2:
             param_id = data[0]
@@ -567,6 +577,64 @@ class DataAggregator:
                     self._set_modulation(data[0], ts, "B509_B0", raw_byte=data[0])
                 if len(resp) >= 1 and resp[0] != 0xFF:
                     self._set_modulation(resp[0], ts, "B509_R0", raw_byte=resp[0])
+
+    def _extract_energy_statistics(self, data: bytes, resp: bytes, timestamp: datetime) -> None:
+        """Decode B516 fuel statistics (the response value is an EXP float in Wh)."""
+        if len(data) < 8 or data[0] != 0x10 or len(resp) < 11:
+            return
+
+        period = data[1]
+        source = data[4]
+        usage = data[5]
+        # Replies for an unavailable period use a different first byte (for
+        # example 0x12/0x13). Ignore those instead of publishing a bogus float.
+        if period not in (0, 1, 2, 3) or resp[0] != period or source != 0x04:
+            return
+        if usage not in (0, 3, 4):
+            return
+
+        try:
+            energy_wh = struct.unpack("<f", resp[-4:])[0]
+        except struct.error:
+            return
+        if not math.isfinite(energy_wh) or energy_wh < 0 or energy_wh > 1_000_000_000:
+            return
+
+        usage_name = {0: "", 3: "_heating", 4: "_dhw"}[usage]
+        if period == 0:
+            period_name = "total"
+            description_period = "total"
+        else:
+            packed_date = int.from_bytes(data[6:8], "little")
+            year = 2000 + ((packed_date >> 9) & 0x7F)
+            month = (packed_date >> 5) & 0x0F
+            day = packed_date & 0x1F
+
+            if period == 1:
+                if not (1 <= month <= 12 and 1 <= day <= 31):
+                    return
+                period_name = "today" if (year, month, day) == (timestamp.year, timestamp.month, timestamp.day) else f"day_{year:04d}_{month:02d}_{day:02d}"
+                description_period = f"{year:04d}-{month:02d}-{day:02d}"
+            elif period == 2:
+                if not 1 <= month <= 12:
+                    return
+                period_name = f"month_{year:04d}_{month:02d}"
+                description_period = f"{year:04d}-{month:02d}"
+            else:
+                if not 2000 <= year <= 2127:
+                    return
+                period_name = f"year_{year:04d}"
+                description_period = str(year)
+
+        sensor_key = f"boiler.gas_consumption{usage_name}_{period_name}_kwh"
+        self._set_sensor(
+            sensor_key,
+            round(energy_wh / 1000.0, 3),
+            "kWh",
+            timestamp,
+            f"MiPro gas consumption ({description_period})",
+            persistent=True,
+        )
 
     def _set_sensor(self, name: str, value: Any, unit: str,
                    timestamp: datetime, description: str = "",

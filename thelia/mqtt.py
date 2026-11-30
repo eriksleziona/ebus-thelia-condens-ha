@@ -5,6 +5,18 @@ from typing import Any, Dict, Optional, Tuple
 
 import paho.mqtt.client as mqtt
 
+STATUS_SENSOR_MAX_AGE_SECONDS = 120.0
+STATUS_SENSOR_EXPIRE_AFTER_SECONDS = 20
+STATUS_VALUE_SENSOR_KEYS = {
+    "boiler.room_temperature",
+    "mipro.room_temperature",
+    "boiler.water_pressure",
+    "boiler.pump_status",
+    "boiler.state_code",
+    "boiler.heating_active",
+    "boiler.dhw_active",
+}
+
 
 class HAMqttClient:
     def __init__(self, broker: str, port: int, username: str = None, password: str = None):
@@ -58,18 +70,21 @@ class HAMqttClient:
                 "class": "temperature",
                 "icon": "mdi:home-thermometer",
                 "state_class": "measurement",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
             "mipro.room_temperature": {
                 "name": "Room Temperature (MiPro)",
                 "class": "temperature",
                 "icon": "mdi:sofa-outline",
                 "state_class": "measurement",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
             "boiler.water_pressure": {
                 "name": "System Pressure",
                 "class": "pressure",
                 "icon": "mdi:gauge",
                 "state_class": "measurement",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
             "boiler.burner_modulation": {
                 "name": "Burner Modulation",
@@ -201,11 +216,13 @@ class HAMqttClient:
                 "name": "Pump Status",
                 "type": "binary_sensor",
                 "icon": "mdi:pump",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
             "boiler.state_code": {
                 "name": "Boiler State Code",
                 "icon": "mdi:counter",
                 "state_class": "measurement",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
             "boiler.b511_q1_byte3_raw": {
                 "name": "B511 Q1 Byte3 Raw",
@@ -226,11 +243,13 @@ class HAMqttClient:
                 "name": "Heating Mode",
                 "type": "binary_sensor",
                 "icon": "mdi:radiator",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
             "boiler.dhw_active": {
                 "name": "DHW Charging Mode",
                 "type": "binary_sensor",
                 "icon": "mdi:water-sync",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
         }
 
@@ -303,6 +322,9 @@ class HAMqttClient:
 
         if "icon" in config:
             payload["icon"] = config["icon"]
+
+        if "expire_after" in config:
+            payload["expire_after"] = config["expire_after"]
 
         if config.get("type", "sensor") == "sensor" and "state_class" in config:
             payload["state_class"] = config["state_class"]
@@ -461,6 +483,15 @@ class HAMqttClient:
             "icon": "mdi:chart-line",
         }
 
+        if sensor_key.startswith("boiler.gas_consumption"):
+            config["unit"] = "kWh"
+            config["icon"] = "mdi:meter-gas"
+            if "_total_kwh" in sensor_key:
+                config["class"] = "energy"
+                config["state_class"] = "total_increasing"
+            else:
+                config["state_class"] = "measurement"
+
         if isinstance(value, bool):
             config["type"] = "binary_sensor"
             config["icon"] = "mdi:toggle-switch-outline"
@@ -560,6 +591,15 @@ class HAMqttClient:
 
         for key, data in sensors.items():
             if not isinstance(data, dict) or "value" not in data:
+                continue
+
+            if (
+                key in STATUS_VALUE_SENSOR_KEYS
+                and isinstance(data.get("age_seconds"), (int, float))
+                and data["age_seconds"] > STATUS_SENSOR_MAX_AGE_SECONDS
+            ):
+                # Stop refreshing a retained stale value. Home Assistant's
+                # expire_after then makes the entity unavailable.
                 continue
 
             if key not in self._discovered_entities:

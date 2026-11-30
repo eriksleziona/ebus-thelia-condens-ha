@@ -2,11 +2,12 @@
 import logging
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 from ebus_core.connection import ConnectionConfig, SerialConnection
 from thelia.adapter_reset import AdapterResetConfig, AdapterResetController
-from thelia.mqtt import HAMqttClient
+from thelia.mqtt import HAMqttClient, STATUS_SENSOR_MAX_AGE_SECONDS
 from thelia.parser import DataAggregator, TheliaParser
 
 # Configuration
@@ -17,12 +18,14 @@ MQTT_PASS = "mqtt_password"  # Update these values.
 SERIAL_PORT = "/dev/ttyAMA0"
 RUNTIME_STATE_FILE = "config/runtime_state.json"
 FLAME_DEBOUNCE_SECONDS = 8.0
-STATUS_STALE_THRESHOLD_SECONDS = 120.0
+STATUS_STALE_THRESHOLD_SECONDS = STATUS_SENSOR_MAX_AGE_SECONDS
 
 PUBLISH_INTERVAL_SECONDS = 5
 STATUS_POLL_INTERVAL_SECONDS = 60
 TEMPERATURE_POLL_INTERVAL_SECONDS = 65
 MODULATION_POLL_INTERVAL_SECONDS = 75
+STATISTICS_POLL_INTERVAL_SECONDS = 2.0
+STATISTICS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60.0
 MQTT_HEALTHCHECK_INTERVAL_SECONDS = 60
 SERIAL_IDLE_RECONNECT_SECONDS = 180.0
 MAIN_LOOP_SLEEP_SECONDS = 0.1
@@ -52,6 +55,10 @@ class BridgeLoopState:
     last_status_poll_monotonic: float = 0.0
     last_temperature_poll_monotonic: float = 0.0
     last_modulation_poll_monotonic: float = 0.0
+    last_statistics_poll_monotonic: float = 0.0
+    next_statistics_refresh_monotonic: float = 0.0
+    statistics_query_index: int = 0
+    statistics_cycle_queries: list = field(default_factory=list)
     last_mqtt_healthcheck_monotonic: float = 0.0
     adapter_reset_resume_at_monotonic: float = 0.0
     last_serial_connect_attempt_monotonic: float = 0.0
@@ -103,7 +110,16 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
             force_publish = True
 
         if message.name == "status_temps" and message.query_data.get("query_type") == 0:
-            state.last_status_poll_monotonic = loop_now
+            telegram = message.raw_telegram
+            response = telegram.response_data if telegram is not None else None
+            has_status_data = response is not None and len(response) >= 8 and any(
+                response[index] != 0xFF for index in (2, 3, 4, 7)
+            )
+            if has_status_data:
+                # A query without a valid slave response must not suppress the
+                # next active status poll.
+                state.last_status_poll_monotonic = loop_now
+                force_publish = True
 
         if message.name == "status_temps" and message.query_data.get("query_type") == 1:
             state.last_temperature_poll_monotonic = loop_now
@@ -115,12 +131,19 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
     return force_publish
 
 
-def _send_active_poll(connection: SerialConnection, logger: logging.Logger, label: str, payload: bytes) -> bool:
+def _send_active_poll(
+    connection: SerialConnection,
+    logger: logging.Logger,
+    label: str,
+    payload: bytes,
+    primary_command: int = 0xB5,
+    secondary_command: int = 0x11,
+) -> bool:
     if connection.send_query(
         source=POLL_SOURCE_ADDR,
         destination=POLL_DEST_ADDR,
-        primary_command=0xB5,
-        secondary_command=0x11,
+        primary_command=primary_command,
+        secondary_command=secondary_command,
         data=payload,
         prepend_sync=True,
         append_sync=True,
@@ -128,6 +151,49 @@ def _send_active_poll(connection: SerialConnection, logger: logging.Logger, labe
         logger.info("Sent active poll %s", label)
         return True
     return False
+
+
+def _build_statistics_queries(now: datetime = None) -> list:
+    """Build read-only B516 gas-statistics requests for recent billing periods."""
+    current = now or datetime.now()
+    usage_types = (0x00, 0x03, 0x04)  # all, heating, hot water
+    requests = []
+
+    def add(period: int, usage: int, date_value: datetime = None) -> None:
+        if date_value is None:
+            packed_date = 0
+        else:
+            # B516 uses the Windows/DOS 16-bit date layout: YYYYYYYMMMMDDDDD.
+            packed_date = (date_value.year - 2000) << 9
+            if period != 3:  # Month/day bits are unused for yearly statistics.
+                packed_date |= (date_value.month << 5) | date_value.day
+        payload = bytes(
+            [0x10, period, 0xFF, 0xFF, 0x04, usage, packed_date & 0xFF, (packed_date >> 8) & 0xFF]
+        )
+        requests.append(payload)
+
+    # Lifetime and current day totals.
+    for usage in usage_types:
+        add(0, usage)
+    for usage in usage_types:
+        add(1, usage, current)
+
+    # Current and previous eleven months, from the controller's historical table.
+    current_month_index = current.year * 12 + current.month - 1
+    for month_offset in range(12):
+        month_index = current_month_index - month_offset
+        year, month_zero_based = divmod(month_index, 12)
+        month_date = datetime(year, month_zero_based + 1, 1)
+        for usage in usage_types:
+            add(2, usage, month_date)
+
+    # Current and previous calendar year.
+    for year in (current.year, current.year - 1):
+        year_date = datetime(year, 1, 1)
+        for usage in usage_types:
+            add(3, usage, year_date)
+
+    return requests
 
 
 def _ensure_serial_connection(
@@ -263,17 +329,48 @@ def _run_maintenance_cycle(
         )
     )
 
+    regular_poll_sent = False
     if should_poll_status and (loop_now - state.last_status_poll_monotonic) >= STATUS_POLL_INTERVAL_SECONDS:
         if _send_active_poll(connection, logger, "B511/00", STATUS_QUERY_TYPE_0):
             state.last_status_poll_monotonic = loop_now
+            regular_poll_sent = True
 
     if (loop_now - state.last_temperature_poll_monotonic) >= TEMPERATURE_POLL_INTERVAL_SECONDS:
         if _send_active_poll(connection, logger, "B511/01", STATUS_QUERY_TYPE_1):
             state.last_temperature_poll_monotonic = loop_now
+            regular_poll_sent = True
 
     if should_poll_modulation and (loop_now - state.last_modulation_poll_monotonic) >= MODULATION_POLL_INTERVAL_SECONDS:
         if _send_active_poll(connection, logger, "B511/02", STATUS_QUERY_TYPE_2):
             state.last_modulation_poll_monotonic = loop_now
+            regular_poll_sent = True
+
+    if not state.statistics_cycle_queries and loop_now >= state.next_statistics_refresh_monotonic:
+        state.statistics_cycle_queries = _build_statistics_queries()
+        state.statistics_query_index = 0
+
+    if (
+        not regular_poll_sent
+        and state.statistics_cycle_queries
+        and (loop_now - state.last_statistics_poll_monotonic) >= STATISTICS_POLL_INTERVAL_SECONDS
+    ):
+        query_index = state.statistics_query_index
+        payload = state.statistics_cycle_queries[query_index]
+        label = f"B516 fuel statistics {query_index + 1}/{len(state.statistics_cycle_queries)}"
+        sent = _send_active_poll(
+            connection,
+            logger,
+            label,
+            payload,
+            secondary_command=0x16,
+        )
+        state.last_statistics_poll_monotonic = loop_now
+        if sent:
+            state.statistics_query_index += 1
+            if state.statistics_query_index >= len(state.statistics_cycle_queries):
+                state.statistics_query_index = 0
+                state.statistics_cycle_queries = []
+                state.next_statistics_refresh_monotonic = loop_now + STATISTICS_REFRESH_INTERVAL_SECONDS
 
 
 def main():

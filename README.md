@@ -35,6 +35,7 @@ Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler
 - Flame state
 - Burner starts today, last 24h, and last 7d
 - Burner runtime totals and last cycle duration
+- MiPro gas consumption counters from B516 when supported by the boiler: lifetime totals, daily use, monthly history for the last 12 months, and current/previous year
 - Freshness metrics such as `boiler.status_stale`, `boiler.status_last_update_s`, and `boiler.ebus_last_seen_s`
 - A few raw helper bytes for ongoing reverse engineering
 
@@ -145,6 +146,7 @@ What this service does at runtime:
 - publishes Home Assistant discovery automatically
 - republishes live sensor values every few seconds
 - actively polls `B511/00`, `B511/01`, and `B511/02` when status data becomes stale
+- polls B516 fuel statistics once per day in a short, paced read-only cycle
 - reconnects the serial link after long periods of bus silence
 
 ### Traffic capture and reverse engineering
@@ -216,6 +218,7 @@ The automated suite covers:
 - `main_service.py` is configured in code rather than from YAML or environment variables, except for adapter reset options.
 - The packaged metadata is enough for the base parser, but the MQTT bridge may still need `paho-mqtt` installed explicitly depending on how you set up the environment.
 - The `database` section in `config/config.yaml` is not wired into the main bridge runtime today.
+- B516 fuel statistics depend on boiler firmware support. The bridge ignores unsupported or malformed replies, so the consumption entities appear only when the boiler returns valid statistics.
 - Some files inside `tests/` are manual debugging scripts rather than normal pytest modules.
 
 ## License

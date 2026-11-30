@@ -241,6 +241,18 @@ register_message(MessageDefinition(
     response_fields=[]
 ))
 
+# B516: Fuel/energy statistics. The query contains eight bytes and the reply
+# carries the requested period fields followed by a four-byte EXP value in Wh.
+register_message(MessageDefinition(
+    name="energy_statistics",
+    primary_command=0xB5,
+    secondary_command=0x16,
+    description="Historical energy and fuel consumption statistics",
+    fields=[
+        FieldDefinition("statistics_request", 0, DataType.BYTES, length=8, ignore_invalid=False),
+    ],
+))
+
 # B509: Room Temperature
 register_message(MessageDefinition(
     name="room_temp",
