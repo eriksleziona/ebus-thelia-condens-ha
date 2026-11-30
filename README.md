@@ -35,7 +35,7 @@ Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler
 - Flame state
 - Burner starts today, last 24h, and last 7d
 - Burner runtime totals and last cycle duration
-- MiPro gas consumption counters from B516 when supported by the boiler: lifetime totals, daily use, monthly history for the last 12 months, and current/previous year
+- MiPro gas consumption counters from B516 when supported by the boiler: current and previous month, monthly history for the last 12 months, lifetime totals, daily use, and current/previous year
 - Freshness metrics such as `boiler.status_stale`, `boiler.status_last_update_s`, and `boiler.ebus_last_seen_s`
 - A few raw helper bytes for ongoing reverse engineering
 

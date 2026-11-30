@@ -88,6 +88,23 @@ class TheliaParser:
 
         msg_def = get_message_definition(telegram.primary_command, telegram.secondary_command)
 
+        # B516 is polymorphic: the 0xFE broadcast carries date/time, while a
+        # unicast request to the boiler with data[0] == 0x10 asks for energy
+        # statistics. The message table's B516 entry represents the broadcast,
+        # so select the statistics variant from the telegram header/payload.
+        if (
+            telegram.primary_command == 0xB5
+            and telegram.secondary_command == 0x16
+            and telegram.destination == 0x08
+            and telegram.data[:1] == b"\x10"
+        ):
+            msg_def = MessageDefinition(
+                name="energy_statistics",
+                primary_command=0xB5,
+                secondary_command=0x16,
+                description="Historical energy and fuel consumption statistics",
+            )
+
         if not msg_def:
             self.stats["unknown"] += 1
             raw_resp = telegram.response_data.hex() if telegram.response_data else ""
@@ -637,15 +654,36 @@ class DataAggregator:
                 period_name = f"year_{year:04d}"
                 description_period = str(year)
 
+        energy_kwh = round(energy_wh / 1000.0, 3)
         sensor_key = f"boiler.gas_consumption{usage_name}_{period_name}_kwh"
         self._set_sensor(
             sensor_key,
-            round(energy_wh / 1000.0, 3),
+            energy_kwh,
             "kWh",
             timestamp,
             f"MiPro gas consumption ({description_period})",
             persistent=True,
         )
+
+        if period == 2:
+            current_month = (timestamp.year, timestamp.month)
+            previous_month = (
+                (timestamp.year - 1, 12)
+                if timestamp.month == 1
+                else (timestamp.year, timestamp.month - 1)
+            )
+            requested_month = (year, month)
+            alias = "this_month" if requested_month == current_month else "last_month" if requested_month == previous_month else None
+            if alias:
+                alias_key = f"boiler.gas_consumption{usage_name}_{alias}_kwh"
+                self._set_sensor(
+                    alias_key,
+                    energy_kwh,
+                    "kWh",
+                    timestamp,
+                    f"MiPro gas consumption ({alias.replace('_', ' ')})",
+                    persistent=True,
+                )
 
     def _set_sensor(self, name: str, value: Any, unit: str,
                    timestamp: datetime, description: str = "",
