@@ -13,6 +13,8 @@ STATUS_VALUE_SENSOR_KEYS = {
     "boiler.water_pressure",
     "boiler.pump_status",
     "boiler.state_code",
+    "boiler.b511_q0_burner_raw",
+    "boiler.b511_q0_flags_raw",
     "boiler.heating_active",
     "boiler.dhw_active",
 }
@@ -221,6 +223,18 @@ class HAMqttClient:
             "boiler.state_code": {
                 "name": "Boiler State Code",
                 "icon": "mdi:counter",
+                "state_class": "measurement",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
+            },
+            "boiler.b511_q0_burner_raw": {
+                "name": "B511 Q0 Burner Indicator Raw",
+                "icon": "mdi:code-braces",
+                "state_class": "measurement",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
+            },
+            "boiler.b511_q0_flags_raw": {
+                "name": "B511 Q0 Mode Flags Raw",
+                "icon": "mdi:code-braces",
                 "state_class": "measurement",
                 "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },

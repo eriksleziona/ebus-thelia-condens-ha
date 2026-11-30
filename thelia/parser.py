@@ -479,10 +479,14 @@ class DataAggregator:
                 if any(resp[index] != 0xFF for index in (2, 3, 4, 7)):
                     self._last_status_at = ts
 
-                # --- FIX: Only accept Room Temp from Boiler if > 1.0 (Ignores 0.0) ---
+                # BAI00 B511/00 layout: offset 3 is the burner indicator (non-zero
+                # while lit), not room temperature. Room temperature comes from
+                # B509; interpreting this status byte as a temperature produced
+                # plausible-looking but incorrect values.
                 if resp[3] != 0xFF:
-                    self._set_sensor("boiler.room_temperature", resp[3] / 2.0, "Â°C", ts,
-                                   "Room Temperature (Boiler Reading)", min_v=1.0, max_v=40.0)
+                    self._set_sensor("boiler.b511_q0_burner_raw", resp[3], "", ts,
+                                   "Raw B511/00 burner indicator")
+                    self._set_flame_state(resp[3] != 0, ts)
 
                 # Pump Status (from State Code Byte 4)
                 if resp[4] != 0xFF:
@@ -504,10 +508,8 @@ class DataAggregator:
                     ext_status = resp[7]
                     heating_active = bool(ext_status & 0x80)
                     dhw_active = bool(ext_status & 0x04)
-                    flame_from_status = bool(ext_status & 0x01)
-                    # ExaControl behavior: when heating/DHW mode toggles, reflect that in flame state.
-                    flame_proxy_from_mode = heating_active or dhw_active
-                    self._set_flame_state(flame_from_status or flame_proxy_from_mode, ts)
+                    self._set_sensor("boiler.b511_q0_flags_raw", ext_status, "",
+                                   ts, "Raw B511/00 byte 7 (mode flags)")
                     self._set_sensor("boiler.dhw_active", dhw_active, "", ts, "DHW Mode")
                     self._set_sensor("boiler.heating_active", heating_active, "", ts, "Heating Mode")
 
