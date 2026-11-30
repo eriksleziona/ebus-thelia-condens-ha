@@ -495,7 +495,14 @@ class DataAggregator:
                     # S.00 (0) = Standby
                     # S.02-S.08 = Heating (Pump Running)
                     # S.10-S.17 = DHW (Pump Running)
-                    pump_running = state_code in [2, 3, 4, 5, 6, 7, 8, 10, 14, 17]
+                    # Thelia Condens status codes distinguish pump overrun from
+                    # fan-only overrun. S.06 and S.08 are not pump-running
+                    # states; S.15 is pump/fan overrun in DHW mode.
+                    pump_running = state_code in {
+                        2, 3, 4, 5, 7,
+                        13, 14, 15, 17,
+                        22, 23, 24, 25, 27,
+                    }
                     self._set_sensor("boiler.state_code", state_code, "", ts, "Boiler state code (S.xx)")
                     self._set_sensor("boiler.pump_status", pump_running, "", ts, f"Pump State (S.{state_code:02d})")
 
