@@ -147,6 +147,22 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
                     response_hex,
                 )
 
+        if message.name == "status_temps" and message.query_data.get("query_type") == 2:
+            q2_telegram = message.raw_telegram
+            response = q2_telegram.response_data if q2_telegram is not None else None
+            response_hex = response.hex().upper() if response else "none"
+            if response and len(response) >= 2 and response[0] != 0xFF and response[1] <= 100:
+                modulation_text = f"{response[1]}%"
+            else:
+                modulation_text = "invalid/missing"
+            logger.info(
+                "B511/02 response src=0x%02X ack=%s raw=%s modulation_byte1=%s",
+                q2_telegram.source,
+                q2_telegram.slave_ack,
+                response_hex,
+                modulation_text,
+            )
+
         if message.name == "param_write":
             force_publish = True
 

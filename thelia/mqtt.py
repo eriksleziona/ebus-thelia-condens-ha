@@ -11,6 +11,8 @@ STATUS_VALUE_SENSOR_KEYS = {
     "boiler.room_temperature",
     "mipro.room_temperature",
     "boiler.water_pressure",
+    "boiler.burner_modulation",
+    "boiler.burner_power_percent",
     "boiler.pump_status",
     "boiler.state_code",
     "boiler.b511_q0_burner_raw",
@@ -93,12 +95,14 @@ class HAMqttClient:
                 "unit": "%",
                 "icon": "mdi:fire",
                 "state_class": "measurement",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
             "boiler.burner_power_percent": {
                 "name": "Burner Power",
                 "unit": "%",
                 "icon": "mdi:fire-circle",
                 "state_class": "measurement",
+                "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
             },
             "boiler.burner_modulation_q2": {
                 "name": "B511 Q2 Mode Raw",
