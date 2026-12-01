@@ -122,6 +122,27 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
             logger.exception("Unexpected parser failure for telegram %s", telegram)
             continue
 
+        if message.name == "burner_modulation":
+            register_telegram = message.raw_telegram
+            response = register_telegram.response_data if register_telegram is not None else None
+            response_hex = response.hex().upper() if response is not None else "none"
+            if _is_modulation_update(message):
+                raw_value = int.from_bytes(response[:2], "little", signed=True)
+                logger.info(
+                    "B509 D.2E00 response src=0x%02X ack=%s raw=%s modulation=%.1f%%",
+                    register_telegram.source,
+                    register_telegram.slave_ack,
+                    response_hex,
+                    raw_value / 10.0,
+                )
+            else:
+                logger.warning(
+                    "B509 D.2E00 response invalid/missing src=0x%02X ack=%s raw=%s",
+                    register_telegram.source,
+                    register_telegram.slave_ack,
+                    response_hex,
+                )
+
         if message.name == "param_write":
             force_publish = True
 
