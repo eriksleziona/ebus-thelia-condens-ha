@@ -61,6 +61,7 @@ class BridgeLoopState:
     next_statistics_refresh_monotonic: float = 0.0
     statistics_query_index: int = 0
     statistics_cycle_queries: list = field(default_factory=list)
+    raw_candidate_signatures: dict = field(default_factory=dict)
     last_mqtt_healthcheck_monotonic: float = 0.0
     adapter_reset_resume_at_monotonic: float = 0.0
     last_serial_connect_attempt_monotonic: float = 0.0
@@ -133,6 +134,31 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
         except Exception:
             logger.exception("Unexpected parser failure for telegram %s", telegram)
             continue
+
+        if (
+            telegram.primary_command == 0xB5
+            and telegram.secondary_command in (0x04, 0x09, 0x11)
+        ):
+            raw_response = telegram.response_data
+            signature = (telegram.data, telegram.slave_ack, raw_response)
+            source_key = (
+                telegram.source,
+                telegram.destination,
+                telegram.primary_command,
+                telegram.secondary_command,
+            )
+            if state.raw_candidate_signatures.get(source_key) != signature:
+                logger.info(
+                    "Raw candidate eBUS src=0x%02X dst=0x%02X cmd=%02X%02X data=%s ack=%s resp=%s",
+                    telegram.source,
+                    telegram.destination,
+                    telegram.primary_command,
+                    telegram.secondary_command,
+                    telegram.data.hex().upper() or "none",
+                    telegram.slave_ack,
+                    raw_response.hex().upper() if raw_response else "none",
+                )
+                state.raw_candidate_signatures[source_key] = signature
 
         if message.name == "burner_modulation":
             register_telegram = message.raw_telegram
