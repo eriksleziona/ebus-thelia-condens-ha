@@ -141,10 +141,12 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
             logger.exception("Unexpected parser failure for telegram %s", telegram)
             continue
 
-        if (
+        is_mipro_telegram = telegram.source == 0x10
+        is_existing_raw_candidate = (
             telegram.primary_command == 0xB5
             and telegram.secondary_command in (0x04, 0x09, 0x11)
-        ):
+        )
+        if is_mipro_telegram or is_existing_raw_candidate:
             raw_response = telegram.response_data
             signature = (telegram.data, telegram.slave_ack, raw_response)
             source_key = (
