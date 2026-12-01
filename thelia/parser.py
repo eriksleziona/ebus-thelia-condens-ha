@@ -105,9 +105,7 @@ class TheliaParser:
                 description="Historical energy and fuel consumption statistics",
             )
 
-        # Some BAI00 variants expose a modulation target through B509 register
-        # 0D2E00. Keep that decoder as a fallback; the live modulation on this
-        # installation is carried in B511/02 response byte 1.
+        # BAI00 exposes a modulation demand through B509 register 0D2E00.
         if (
             telegram.primary_command == 0xB5
             and telegram.secondary_command == 0x09
@@ -118,6 +116,19 @@ class TheliaParser:
                 primary_command=0xB5,
                 secondary_command=0x09,
                 description="Boiler modulation register 0D2E00",
+            )
+
+        # BAI00 d.34 is the actual fan speed, in rpm.
+        if (
+            telegram.primary_command == 0xB5
+            and telegram.secondary_command == 0x09
+            and telegram.data == b"\x0D\x83\x00"
+        ):
+            msg_def = MessageDefinition(
+                name="burner_fan_speed",
+                primary_command=0xB5,
+                secondary_command=0x09,
+                description="Boiler fan actual speed register d.34",
             )
 
         if not msg_def:
@@ -315,7 +326,7 @@ class DataAggregator:
     def _count_starts_since(self, since: datetime, now: datetime) -> int:
         return sum(1 for ev in self._burner_start_events if since <= ev <= now)
 
-    def _set_modulation(self, modulation: float, timestamp: datetime, source: str, raw_hex: str) -> None:
+    def _set_modulation_demand(self, modulation: float, timestamp: datetime, source: str, raw_hex: str) -> None:
         normalized = round(float(modulation), 1)
         if not math.isfinite(normalized) or not 0.0 <= normalized <= 100.0:
             return
@@ -323,16 +334,15 @@ class DataAggregator:
         self._last_modulation_update_at = timestamp
         self._modulation_source = source
         self._modulation_raw_hex = raw_hex
-        self._set_sensor("boiler.burner_modulation", normalized, "%", timestamp, "Modulation", min_v=0, max_v=100)
-        self._set_sensor("boiler.burner_power_percent", normalized, "%", timestamp, "Burner power", min_v=0, max_v=100)
-
-        # If status telegrams are stale/missing, infer flame from modulation.
-        status_age_s: Optional[float] = None
-        if self._last_status_at is not None:
-            status_age_s = max(0.0, (timestamp - self._last_status_at).total_seconds())
-        status_missing_or_stale = status_age_s is None or status_age_s > self._status_stale_threshold_seconds
-        if status_missing_or_stale:
-            self._set_flame_state(normalized > 0, timestamp)
+        self._set_sensor(
+            "boiler.modulation_demand_percent",
+            normalized,
+            "%",
+            timestamp,
+            "Modulation demand",
+            min_v=0,
+            max_v=100,
+        )
 
     def _publish_runtime_metrics(self, timestamp: datetime) -> None:
         self._prune_start_events(timestamp)
@@ -344,7 +354,7 @@ class DataAggregator:
 
         if self._last_modulation_update_at is not None:
             modulation_age_s = max(0.0, (timestamp - self._last_modulation_update_at).total_seconds())
-            self._set_sensor("boiler.modulation_last_update_s", int(round(modulation_age_s)), "s", timestamp, "Age of last modulation update")
+            self._set_sensor("boiler.modulation_last_update_s", int(round(modulation_age_s)), "s", timestamp, "Age of last modulation demand update")
 
         status_age_s: Optional[float] = None
         if self._last_status_at is not None:
@@ -362,8 +372,8 @@ class DataAggregator:
         self._set_sensor("boiler.burner_starts_24h", starts_24h, "", timestamp, "Burner starts last 24h")
         self._set_sensor("boiler.burner_starts_7d", starts_7d, "", timestamp, "Burner starts last 7d")
 
-        self._set_sensor("boiler.modulation_source", self._modulation_source, "", timestamp, "Last modulation source")
-        self._set_sensor("boiler.modulation_raw_hex", self._modulation_raw_hex, "", timestamp, "Last modulation raw byte")
+        self._set_sensor("boiler.modulation_source", self._modulation_source, "", timestamp, "Last modulation demand source")
+        self._set_sensor("boiler.modulation_raw_hex", self._modulation_raw_hex, "", timestamp, "Last modulation demand raw value")
 
     def _publish_flame_metrics(self, timestamp: datetime) -> None:
         current_cycle_s = 0.0
@@ -540,15 +550,15 @@ class DataAggregator:
                     self._set_sensor("boiler.heating_active", heating_active, "", ts, "Heating Mode")
 
             elif query_type == 2 and len(resp) >= 1:
-                # B511/02 Status02 fields begin with operating mode and burner
-                # modulation. The remaining fields contain flow temperature
-                # limits/setpoints; byte 1 is not an outdoor cutoff value.
+                # Byte 1 is the modulation field reported in Status02. It can
+                # remain nonzero while the burner is off, so treat it as a
+                # controller demand/status value, not instantaneous output.
                 if len(resp) >= 1 and resp[0] != 0xFF:
                     self._set_sensor("boiler.burner_modulation_q2", resp[0], "", ts,
                                    "B511 Q2 mode raw")
 
                 if len(resp) >= 2 and resp[0] != 0xFF and resp[1] <= 100:
-                    self._set_modulation(
+                    self._set_modulation_demand(
                         resp[1],
                         ts,
                         "B511_Q2_B1",
@@ -591,16 +601,30 @@ class DataAggregator:
                 self._set_sensor("boiler.outdoor_temperature", round(val, 1), "Â°C", ts,
                                "Outdoor Temp", min_v=-40.0, max_v=50.0)
 
-        # === B509: BAI00 modulation target register 0D2E00 (fallback) ===
+        # === B509: BAI00 modulation demand register 0D2E00 ===
         elif msg.name == "burner_modulation" and len(resp) >= 2:
             raw_value = int.from_bytes(resp[:2], "little", signed=True)
             modulation = raw_value / 10.0
             if 0.0 <= modulation <= 100.0:
-                self._set_modulation(
+                self._set_modulation_demand(
                     modulation,
                     ts,
                     "B509_0D2E00",
                     raw_hex=f"0x{resp[1]:02X}{resp[0]:02X}",
+                )
+
+        # === B509: Actual burner fan speed, d.34 ===
+        elif msg.name == "burner_fan_speed" and len(resp) >= 2:
+            fan_speed_rpm = int.from_bytes(resp[:2], "little", signed=False)
+            if fan_speed_rpm <= 12000:
+                self._set_sensor(
+                    "boiler.fan_speed_rpm",
+                    fan_speed_rpm,
+                    "rpm",
+                    ts,
+                    "Burner fan speed",
+                    min_v=0,
+                    max_v=12000,
                 )
 
         # === B509: Direct Room Temp (Primary Source) ===

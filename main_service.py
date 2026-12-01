@@ -24,6 +24,7 @@ PUBLISH_INTERVAL_SECONDS = 5
 STATUS_POLL_INTERVAL_SECONDS = 60
 TEMPERATURE_POLL_INTERVAL_SECONDS = 65
 SETPOINT_POLL_INTERVAL_SECONDS = 75
+FAN_SPEED_POLL_INTERVAL_SECONDS = 75
 STATISTICS_POLL_INTERVAL_SECONDS = 2.0
 STATISTICS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60.0
 MQTT_HEALTHCHECK_INTERVAL_SECONDS = 60
@@ -42,6 +43,7 @@ POLL_DEST_ADDR = 0x08
 STATUS_QUERY_TYPE_0 = bytes([0x00])  # B511/00: status, pressure, flags
 STATUS_QUERY_TYPE_1 = bytes([0x01])  # B511/01: live temperatures
 STATUS_QUERY_TYPE_2 = bytes([0x02])  # B511/02: boiler setpoints/status
+BURNER_FAN_SPEED_REGISTER = bytes([0x0D, 0x83, 0x00])  # B509 d.34, actual fan speed RPM
 
 
 logging.basicConfig(
@@ -56,8 +58,8 @@ class BridgeLoopState:
     last_publish_monotonic: float = 0.0
     last_status_poll_monotonic: float = 0.0
     last_temperature_poll_monotonic: float = 0.0
-    last_modulation_poll_monotonic: float = 0.0
     last_setpoint_poll_monotonic: float = 0.0
+    last_fan_speed_poll_monotonic: float = 0.0
     last_statistics_poll_monotonic: float = 0.0
     next_statistics_refresh_monotonic: float = 0.0
     statistics_query_index: int = 0
@@ -74,7 +76,7 @@ def _sensor_value(sensors: dict, key: str):
     return sensors[key].get("value")
 
 
-def _is_modulation_update(message) -> bool:
+def _is_modulation_demand_update(message) -> bool:
     telegram = message.raw_telegram
     response = telegram.response_data if telegram is not None else None
     if not response:
@@ -88,6 +90,15 @@ def _is_modulation_update(message) -> bool:
         return 0 <= raw_value / 10.0 <= 100.0
 
     return False
+
+
+def _is_fan_speed_update(message) -> bool:
+    if message.name != "burner_fan_speed":
+        return False
+
+    telegram = message.raw_telegram
+    response = telegram.response_data if telegram is not None else None
+    return bool(response and len(response) >= 2 and int.from_bytes(response[:2], "little") <= 12000)
 
 
 def _is_setpoint_update(message) -> bool:
@@ -130,10 +141,10 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
             register_telegram = message.raw_telegram
             response = register_telegram.response_data if register_telegram is not None else None
             response_hex = response.hex().upper() if response is not None else "none"
-            if _is_modulation_update(message):
+            if _is_modulation_demand_update(message):
                 raw_value = int.from_bytes(response[:2], "little", signed=True)
                 logger.info(
-                    "B509 D.2E00 modulation fallback src=0x%02X ack=%s raw=%s modulation=%.1f%%",
+                    "B509 D.2E00 demand src=0x%02X ack=%s raw=%s demand=%.1f%%",
                     register_telegram.source,
                     register_telegram.slave_ack,
                     response_hex,
@@ -141,7 +152,7 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
                 )
             else:
                 logger.warning(
-                    "Ignoring invalid B509 D.2E00 modulation fallback src=0x%02X ack=%s raw=%s",
+                    "Ignoring invalid B509 D.2E00 demand src=0x%02X ack=%s raw=%s",
                     register_telegram.source,
                     register_telegram.slave_ack,
                     response_hex,
@@ -156,7 +167,7 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
             else:
                 modulation_text = "invalid/missing"
             logger.info(
-                "B511/02 response src=0x%02X ack=%s raw=%s modulation_byte1=%s",
+                "B511/02 response src=0x%02X ack=%s raw=%s modulation_field_byte1=%s",
                 q2_telegram.source,
                 q2_telegram.slave_ack,
                 response_hex,
@@ -181,9 +192,30 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
         if message.name == "status_temps" and message.query_data.get("query_type") == 1:
             state.last_temperature_poll_monotonic = loop_now
 
-        if _is_modulation_update(message):
-            state.last_modulation_poll_monotonic = loop_now
+        if _is_modulation_demand_update(message):
             force_publish = True
+
+        if message.name == "burner_fan_speed":
+            fan_telegram = message.raw_telegram
+            response = fan_telegram.response_data if fan_telegram is not None else None
+            response_hex = response.hex().upper() if response else "none"
+            if _is_fan_speed_update(message):
+                fan_speed_rpm = int.from_bytes(response[:2], "little")
+                logger.info(
+                    "B509 d.34 fan speed src=0x%02X ack=%s raw=%s rpm=%d",
+                    fan_telegram.source,
+                    fan_telegram.slave_ack,
+                    response_hex,
+                    fan_speed_rpm,
+                )
+                force_publish = True
+            else:
+                logger.warning(
+                    "B509 d.34 fan speed response invalid/missing src=0x%02X ack=%s raw=%s",
+                    fan_telegram.source,
+                    fan_telegram.slave_ack,
+                    response_hex,
+                )
 
         if _is_setpoint_update(message):
             state.last_setpoint_poll_monotonic = loop_now
@@ -280,8 +312,8 @@ def _ensure_serial_connection(
         state.last_publish_monotonic = 0.0
         state.last_status_poll_monotonic = 0.0
         state.last_temperature_poll_monotonic = 0.0
-        state.last_modulation_poll_monotonic = 0.0
         state.last_setpoint_poll_monotonic = 0.0
+        state.last_fan_speed_poll_monotonic = 0.0
         return True
 
     return False
@@ -320,8 +352,8 @@ def _maybe_reset_adapter(
         state.last_publish_monotonic = 0.0
         state.last_status_poll_monotonic = 0.0
         state.last_temperature_poll_monotonic = 0.0
-        state.last_modulation_poll_monotonic = 0.0
         state.last_setpoint_poll_monotonic = 0.0
+        state.last_fan_speed_poll_monotonic = 0.0
         return True
 
     return False
@@ -399,13 +431,20 @@ def _run_maintenance_cycle(
     setpoint_poll_due = (
         loop_now - state.last_setpoint_poll_monotonic
     ) >= SETPOINT_POLL_INTERVAL_SECONDS
-    modulation_poll_due = (
-        loop_now - state.last_modulation_poll_monotonic
-    ) >= SETPOINT_POLL_INTERVAL_SECONDS
-    if setpoint_poll_due or modulation_poll_due:
+    if setpoint_poll_due:
         if _send_active_poll(connection, logger, "B511/02 setpoints", STATUS_QUERY_TYPE_2):
             state.last_setpoint_poll_monotonic = loop_now
-            state.last_modulation_poll_monotonic = loop_now
+            regular_poll_sent = True
+
+    if (loop_now - state.last_fan_speed_poll_monotonic) >= FAN_SPEED_POLL_INTERVAL_SECONDS:
+        if _send_active_poll(
+            connection,
+            logger,
+            "B509 d.34 actual fan speed",
+            BURNER_FAN_SPEED_REGISTER,
+            secondary_command=0x09,
+        ):
+            state.last_fan_speed_poll_monotonic = loop_now
             regular_poll_sent = True
 
     if not state.statistics_cycle_queries and loop_now >= state.next_statistics_refresh_monotonic:

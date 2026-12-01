@@ -119,8 +119,9 @@ def test_b511_q2_byte_one_is_modulation_and_byte_zero_is_mode(tmp_path):
     # Captured Status02 payload: mode=3, modulation=20%, byte 4=120.
     aggregator.update(_msg_status_q2(now + timedelta(seconds=1), bytes([3, 20, 0x96, 0x5A, 120, 0x5A])))
     assert aggregator.get_sensor("boiler.burner_modulation_q2") == 3
-    assert aggregator.get_sensor("boiler.burner_modulation") == 20
-    assert aggregator.get_sensor("boiler.burner_power_percent") == 20
+    assert aggregator.get_sensor("boiler.modulation_demand_percent") == 20
+    assert aggregator.get_sensor("boiler.burner_modulation") is None
+    assert aggregator.get_sensor("boiler.burner_power_percent") is None
     assert aggregator.get_sensor("boiler.modulation_source") == "B511_Q2_B1"
     assert aggregator.get_sensor("boiler.modulation_raw_hex") == "0x14"
 
@@ -133,7 +134,8 @@ def test_modulation_source_and_raw_hex_updates(tmp_path):
     assert aggregator.get_sensor("boiler.modulation_source") == "unknown"
 
     aggregator.update(_msg_b509_modulation(now + timedelta(seconds=1), 533))
-    assert aggregator.get_sensor("boiler.burner_modulation") == 53.3
+    assert aggregator.get_sensor("boiler.modulation_demand_percent") == 53.3
+    assert aggregator.get_sensor("boiler.burner_modulation") is None
     assert aggregator.get_sensor("boiler.modulation_source") == "B509_0D2E00"
     assert aggregator.get_sensor("boiler.modulation_raw_hex") == "0x0215"
 
@@ -193,23 +195,26 @@ def test_modulation_comes_from_b511_q2_with_b509_fallback(tmp_path):
 
     # B511 Q2 byte 0 is mode (commonly 3); byte 1 contains modulation.
     aggregator.update(_msg_status_q2(now + timedelta(seconds=2), bytes([3, 20, 0, 0, 0, 0])))
-    assert aggregator.get_sensor("boiler.burner_modulation") == 20
+    assert aggregator.get_sensor("boiler.modulation_demand_percent") == 20
+    assert aggregator.get_sensor("boiler.burner_modulation") is None
     assert aggregator.get_sensor("boiler.burner_modulation_q2") == 3
     assert aggregator.get_sensor("boiler.modulation_source") == "B511_Q2_B1"
 
     # B509 D.2E00 remains a fallback on models which answer that register.
     aggregator.update(_msg_b509_modulation(now + timedelta(seconds=3), 350))
-    assert aggregator.get_sensor("boiler.burner_modulation") == 35
-    assert aggregator.get_sensor("boiler.burner_power_percent") == 35
+    assert aggregator.get_sensor("boiler.modulation_demand_percent") == 35
+    assert aggregator.get_sensor("boiler.burner_modulation") is None
+    assert aggregator.get_sensor("boiler.burner_power_percent") is None
     assert aggregator.get_sensor("boiler.modulation_source") == "B509_0D2E00"
 
-def test_modulation_publishes_burner_power_alias(tmp_path):
+def test_modulation_demand_does_not_claim_actual_burner_power(tmp_path):
     aggregator = DataAggregator(state_file=str(tmp_path / "runtime_state.json"), flame_debounce_seconds=0)
     now = datetime.now()
 
     aggregator.update(_msg_b509_modulation(now, 420))
-    assert aggregator.get_sensor("boiler.burner_modulation") == 42
-    assert aggregator.get_sensor("boiler.burner_power_percent") == 42
+    assert aggregator.get_sensor("boiler.modulation_demand_percent") == 42
+    assert aggregator.get_sensor("boiler.burner_modulation") is None
+    assert aggregator.get_sensor("boiler.burner_power_percent") is None
 
 
 def test_mipro_room_temperature_is_published(tmp_path):
