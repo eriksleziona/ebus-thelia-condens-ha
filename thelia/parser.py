@@ -599,6 +599,19 @@ class DataAggregator:
                                    "Raw B511/00 burner indicator")
                     self._set_flame_state(resp[3] != 0, ts)
 
+                # The first B511/00 response byte changes during burner
+                # operation on this installation, but its meaning is unknown.
+                if resp[0] != 0xFF:
+                    self._set_sensor(
+                        "boiler.b511_q0_byte1_raw",
+                        resp[0],
+                        "",
+                        ts,
+                        "Unclassified raw B511/00 response byte 1",
+                        min_v=0,
+                        max_v=255,
+                    )
+
                 # Pump Status (from State Code Byte 4)
                 if resp[4] != 0xFF:
                     state_code = resp[4]
