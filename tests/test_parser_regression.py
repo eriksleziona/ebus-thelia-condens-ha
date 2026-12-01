@@ -108,15 +108,21 @@ def _msg_b509_from_mipro(ts: datetime, room_temp_half_deg: int):
     )
 
 
-def test_b511_q2_byte_zero_is_raw_status_not_modulation(tmp_path):
+def test_b511_q2_byte_one_is_modulation_and_byte_zero_is_mode(tmp_path):
     aggregator = DataAggregator(state_file=str(tmp_path / "runtime_state.json"), flame_debounce_seconds=0)
     now = datetime.now()
 
-    for length in range(1, 7):
-        resp = bytes([37] + [0x00] * (length - 1))
-        aggregator.update(_msg_status_q2(now + timedelta(seconds=length), resp))
-        assert aggregator.get_sensor("boiler.burner_modulation_q2") == 37
-        assert aggregator.get_sensor("boiler.burner_modulation") is None
+    aggregator.update(_msg_status_q2(now, bytes([3])))
+    assert aggregator.get_sensor("boiler.burner_modulation_q2") == 3
+    assert aggregator.get_sensor("boiler.burner_modulation") is None
+
+    # Captured Status02 payload: mode=3, modulation=20%, byte 4=120.
+    aggregator.update(_msg_status_q2(now + timedelta(seconds=1), bytes([3, 20, 0x96, 0x5A, 120, 0x5A])))
+    assert aggregator.get_sensor("boiler.burner_modulation_q2") == 3
+    assert aggregator.get_sensor("boiler.burner_modulation") == 20
+    assert aggregator.get_sensor("boiler.burner_power_percent") == 20
+    assert aggregator.get_sensor("boiler.modulation_source") == "B511_Q2_B1"
+    assert aggregator.get_sensor("boiler.modulation_raw_hex") == "0x14"
 
 
 def test_modulation_source_and_raw_hex_updates(tmp_path):
@@ -176,7 +182,7 @@ def test_status_stale_and_ages(tmp_path):
     assert fresh_view["boiler.status_stale"]["value"] is False
 
 
-def test_modulation_comes_from_b509_register_not_status_bytes(tmp_path):
+def test_modulation_comes_from_b511_q2_with_b509_fallback(tmp_path):
     aggregator = DataAggregator(state_file=str(tmp_path / "runtime_state.json"), flame_debounce_seconds=0)
     now = datetime.now()
 
@@ -185,12 +191,13 @@ def test_modulation_comes_from_b509_register_not_status_bytes(tmp_path):
     assert aggregator.get_sensor("boiler.burner_modulation") is None
     assert aggregator.get_sensor("boiler.modulation_source") == "unknown"
 
-    # B511 Q2's first byte is a status value (commonly 3), not modulation.
-    aggregator.update(_msg_status_q2(now + timedelta(seconds=2), bytes([3, 0, 0, 0, 0, 0])))
-    assert aggregator.get_sensor("boiler.burner_modulation") is None
+    # B511 Q2 byte 0 is mode (commonly 3); byte 1 contains modulation.
+    aggregator.update(_msg_status_q2(now + timedelta(seconds=2), bytes([3, 20, 0, 0, 0, 0])))
+    assert aggregator.get_sensor("boiler.burner_modulation") == 20
     assert aggregator.get_sensor("boiler.burner_modulation_q2") == 3
+    assert aggregator.get_sensor("boiler.modulation_source") == "B511_Q2_B1"
 
-    # B509 D.2E00 is the boiler's modulation register and updates both aliases.
+    # B509 D.2E00 remains a fallback on models which answer that register.
     aggregator.update(_msg_b509_modulation(now + timedelta(seconds=3), 350))
     assert aggregator.get_sensor("boiler.burner_modulation") == 35
     assert aggregator.get_sensor("boiler.burner_power_percent") == 35

@@ -105,8 +105,9 @@ class TheliaParser:
                 description="Historical energy and fuel consumption statistics",
             )
 
-        # BAI00 exposes its modulation target through B509 register 0D2E00.
-        # B511/02 byte 0 is a status/mode value (often 3), not modulation.
+        # Some BAI00 variants expose a modulation target through B509 register
+        # 0D2E00. Keep that decoder as a fallback; the live modulation on this
+        # installation is carried in B511/02 response byte 1.
         if (
             telegram.primary_command == 0xB5
             and telegram.secondary_command == 0x09
@@ -539,14 +540,20 @@ class DataAggregator:
                     self._set_sensor("boiler.heating_active", heating_active, "", ts, "Heating Mode")
 
             elif query_type == 2 and len(resp) >= 1:
-                # Type 2: Setpoints
+                # B511/02 Status02 fields begin with operating mode and burner
+                # modulation. The remaining fields contain flow temperature
+                # limits/setpoints; byte 1 is not an outdoor cutoff value.
                 if len(resp) >= 1 and resp[0] != 0xFF:
                     self._set_sensor("boiler.burner_modulation_q2", resp[0], "", ts,
-                                   "B511 type 2 byte 0 (raw status)")
+                                   "B511 Q2 mode raw")
 
-                if len(resp) >= 2 and resp[1] != 0xFF:
-                    self._set_sensor("boiler.outdoor_cutoff_internal", resp[1], "Â°C", ts,
-                                   "Boiler Internal Cutoff (ignored by controller)")
+                if len(resp) >= 2 and resp[0] != 0xFF and resp[1] <= 100:
+                    self._set_modulation(
+                        resp[1],
+                        ts,
+                        "B511_Q2_B1",
+                        raw_hex=f"0x{resp[1]:02X}",
+                    )
 
                 if len(resp) >= 3 and resp[2] != 0xFF:
                     self._set_sensor("boiler.max_flow_temp_limit", resp[2] / 2.0, "Â°C", ts, "Max Flow Limit")
@@ -584,7 +591,7 @@ class DataAggregator:
                 self._set_sensor("boiler.outdoor_temperature", round(val, 1), "Â°C", ts,
                                "Outdoor Temp", min_v=-40.0, max_v=50.0)
 
-        # === B509: BAI00 modulation target register 0D2E00 ===
+        # === B509: BAI00 modulation target register 0D2E00 (fallback) ===
         elif msg.name == "burner_modulation" and len(resp) >= 2:
             raw_value = int.from_bytes(resp[:2], "little", signed=True)
             modulation = raw_value / 10.0

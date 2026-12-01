@@ -101,7 +101,7 @@ class HAMqttClient:
                 "state_class": "measurement",
             },
             "boiler.burner_modulation_q2": {
-                "name": "B511 Q2 Byte 0 Raw",
+                "name": "B511 Q2 Mode Raw",
                 "icon": "mdi:chart-bell-curve-cumulative",
                 "state_class": "measurement",
             },

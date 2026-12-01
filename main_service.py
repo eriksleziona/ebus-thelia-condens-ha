@@ -23,7 +23,6 @@ STATUS_STALE_THRESHOLD_SECONDS = STATUS_SENSOR_MAX_AGE_SECONDS
 PUBLISH_INTERVAL_SECONDS = 5
 STATUS_POLL_INTERVAL_SECONDS = 60
 TEMPERATURE_POLL_INTERVAL_SECONDS = 65
-MODULATION_POLL_INTERVAL_SECONDS = 75
 SETPOINT_POLL_INTERVAL_SECONDS = 75
 STATISTICS_POLL_INTERVAL_SECONDS = 2.0
 STATISTICS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60.0
@@ -43,7 +42,6 @@ POLL_DEST_ADDR = 0x08
 STATUS_QUERY_TYPE_0 = bytes([0x00])  # B511/00: status, pressure, flags
 STATUS_QUERY_TYPE_1 = bytes([0x01])  # B511/01: live temperatures
 STATUS_QUERY_TYPE_2 = bytes([0x02])  # B511/02: boiler setpoints/status
-BURNER_MODULATION_REGISTER = bytes([0x0D, 0x2E, 0x00])  # B509 D.2E00, modulation %
 
 
 logging.basicConfig(
@@ -77,15 +75,19 @@ def _sensor_value(sensors: dict, key: str):
 
 
 def _is_modulation_update(message) -> bool:
-    if message.name != "burner_modulation":
-        return False
-
     telegram = message.raw_telegram
     response = telegram.response_data if telegram is not None else None
-    if not response or len(response) < 2:
+    if not response:
         return False
-    raw_value = int.from_bytes(response[:2], "little", signed=True)
-    return 0 <= raw_value / 10.0 <= 100.0
+
+    if message.name == "status_temps" and message.query_data.get("query_type") == 2:
+        return len(response) >= 2 and response[0] != 0xFF and response[1] <= 100
+
+    if message.name == "burner_modulation" and len(response) >= 2:
+        raw_value = int.from_bytes(response[:2], "little", signed=True)
+        return 0 <= raw_value / 10.0 <= 100.0
+
+    return False
 
 
 def _is_setpoint_update(message) -> bool:
@@ -131,7 +133,7 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
             if _is_modulation_update(message):
                 raw_value = int.from_bytes(response[:2], "little", signed=True)
                 logger.info(
-                    "B509 D.2E00 response src=0x%02X ack=%s raw=%s modulation=%.1f%%",
+                    "B509 D.2E00 modulation fallback src=0x%02X ack=%s raw=%s modulation=%.1f%%",
                     register_telegram.source,
                     register_telegram.slave_ack,
                     response_hex,
@@ -139,7 +141,7 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
                 )
             else:
                 logger.warning(
-                    "B509 D.2E00 response invalid/missing src=0x%02X ack=%s raw=%s",
+                    "Ignoring invalid B509 D.2E00 modulation fallback src=0x%02X ack=%s raw=%s",
                     register_telegram.source,
                     register_telegram.slave_ack,
                     response_hex,
@@ -357,7 +359,6 @@ def _run_maintenance_cycle(
                 logger.exception("MQTT restart after healthcheck exception also failed")
 
     status_age_s = _sensor_value(sensors, "boiler.status_last_update_s")
-    modulation_age_s = _sensor_value(sensors, "boiler.modulation_last_update_s")
     status_stale = bool(_sensor_value(sensors, "boiler.status_stale"))
 
     should_poll_status = (
@@ -368,14 +369,6 @@ def _run_maintenance_cycle(
             and status_age_s > STATUS_STALE_THRESHOLD_SECONDS
         )
     )
-    should_poll_modulation = (
-        modulation_age_s is None
-        or (
-            isinstance(modulation_age_s, (int, float))
-            and modulation_age_s > MODULATION_POLL_INTERVAL_SECONDS
-        )
-    )
-
     regular_poll_sent = False
     if should_poll_status and (loop_now - state.last_status_poll_monotonic) >= STATUS_POLL_INTERVAL_SECONDS:
         if _send_active_poll(connection, logger, "B511/00", STATUS_QUERY_TYPE_0):
@@ -387,21 +380,16 @@ def _run_maintenance_cycle(
             state.last_temperature_poll_monotonic = loop_now
             regular_poll_sent = True
 
-    if (loop_now - state.last_setpoint_poll_monotonic) >= SETPOINT_POLL_INTERVAL_SECONDS:
+    setpoint_poll_due = (
+        loop_now - state.last_setpoint_poll_monotonic
+    ) >= SETPOINT_POLL_INTERVAL_SECONDS
+    modulation_poll_due = (
+        loop_now - state.last_modulation_poll_monotonic
+    ) >= SETPOINT_POLL_INTERVAL_SECONDS
+    if setpoint_poll_due or modulation_poll_due:
         if _send_active_poll(connection, logger, "B511/02 setpoints", STATUS_QUERY_TYPE_2):
             state.last_setpoint_poll_monotonic = loop_now
-            regular_poll_sent = True
-
-    if should_poll_modulation and (loop_now - state.last_modulation_poll_monotonic) >= MODULATION_POLL_INTERVAL_SECONDS:
-        modulation_sent = _send_active_poll(
-            connection,
-            logger,
-            "B509 modulation register D.2E00",
-            BURNER_MODULATION_REGISTER,
-            secondary_command=0x09,
-        )
-        state.last_modulation_poll_monotonic = loop_now
-        if modulation_sent:
+            state.last_modulation_poll_monotonic = loop_now
             regular_poll_sent = True
 
     if not state.statistics_cycle_queries and loop_now >= state.next_statistics_refresh_monotonic:
