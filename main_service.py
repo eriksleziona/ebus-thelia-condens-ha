@@ -67,6 +67,7 @@ class BridgeLoopState:
     statistics_query_index: int = 0
     statistics_cycle_queries: list = field(default_factory=list)
     raw_candidate_signatures: dict = field(default_factory=dict)
+    status_response_signatures: dict = field(default_factory=dict)
     last_mqtt_healthcheck_monotonic: float = 0.0
     adapter_reset_resume_at_monotonic: float = 0.0
     last_serial_connect_attempt_monotonic: float = 0.0
@@ -185,6 +186,66 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
                     register_telegram.slave_ack,
                     response_hex,
                 )
+
+        if message.name == "status_temps" and message.query_data.get("query_type") in (0, 1):
+            status_telegram = message.raw_telegram
+            query_type = message.query_data["query_type"]
+            response = status_telegram.response_data if status_telegram is not None else None
+            signature = (status_telegram.slave_ack, response)
+            signature_key = (status_telegram.source, query_type)
+            if state.status_response_signatures.get(signature_key) != signature:
+                response_hex = response.hex().upper() if response else "none"
+                if query_type == 0:
+                    burner_flag = (
+                        f"0x{response[3]:02X}"
+                        if response and len(response) > 3 and response[3] != 0xFF
+                        else "invalid/missing"
+                    )
+                    state_code = (
+                        f"S.{response[4]:02d}"
+                        if response and len(response) > 4 and response[4] != 0xFF
+                        else "invalid/missing"
+                    )
+                    mode_flags = (
+                        f"0x{response[7]:02X}"
+                        if response and len(response) > 7 and response[7] != 0xFF
+                        else "invalid/missing"
+                    )
+                    logger.info(
+                        "B511/00 response src=0x%02X ack=%s raw=%s burner_flag=%s state=%s mode_flags=%s",
+                        status_telegram.source,
+                        status_telegram.slave_ack,
+                        response_hex,
+                        burner_flag,
+                        state_code,
+                        mode_flags,
+                    )
+                else:
+                    flow = (
+                        f"{response[0] / 2.0:.1f}C"
+                        if response and len(response) > 0 and response[0] != 0xFF
+                        else "invalid/missing"
+                    )
+                    return_temp = (
+                        f"{response[1] / 2.0:.1f}C"
+                        if response and len(response) > 1 and response[1] != 0xFF
+                        else "invalid/missing"
+                    )
+                    dhw = (
+                        f"{response[5] / 2.0:.1f}C"
+                        if response and len(response) > 5 and response[5] != 0xFF
+                        else "invalid/missing"
+                    )
+                    logger.info(
+                        "B511/01 response src=0x%02X ack=%s raw=%s flow=%s return=%s dhw=%s",
+                        status_telegram.source,
+                        status_telegram.slave_ack,
+                        response_hex,
+                        flow,
+                        return_temp,
+                        dhw,
+                    )
+                state.status_response_signatures[signature_key] = signature
 
         if message.name == "status_temps" and message.query_data.get("query_type") == 2:
             q2_telegram = message.raw_telegram
