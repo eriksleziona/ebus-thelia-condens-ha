@@ -105,6 +105,20 @@ class TheliaParser:
                 description="Historical energy and fuel consumption statistics",
             )
 
+        # BAI00 exposes its modulation target through B509 register 0D2E00.
+        # B511/02 byte 0 is a status/mode value (often 3), not modulation.
+        if (
+            telegram.primary_command == 0xB5
+            and telegram.secondary_command == 0x09
+            and telegram.data == b"\x0D\x2E\x00"
+        ):
+            msg_def = MessageDefinition(
+                name="burner_modulation",
+                primary_command=0xB5,
+                secondary_command=0x09,
+                description="Boiler modulation register 0D2E00",
+            )
+
         if not msg_def:
             self.stats["unknown"] += 1
             raw_resp = telegram.response_data.hex() if telegram.response_data else ""
@@ -300,24 +314,14 @@ class DataAggregator:
     def _count_starts_since(self, since: datetime, now: datetime) -> int:
         return sum(1 for ev in self._burner_start_events if since <= ev <= now)
 
-    def _set_modulation(self, modulation: int, timestamp: datetime, source: str, raw_byte: Optional[int] = None) -> None:
-        raw = int(raw_byte if raw_byte is not None else modulation) & 0xFF
-        normalized = int(modulation)
-        normalized_source = source
-
-        # Some buses expose modulation in half-percent scale (0..200).
-        if normalized > 100 and raw <= 200:
-            normalized = int(round(raw / 2.0))
-            normalized_source = f"{source}_DIV2"
-
-        if normalized < 0:
-            normalized = 0
-        if normalized > 100:
-            normalized = 100
+    def _set_modulation(self, modulation: float, timestamp: datetime, source: str, raw_hex: str) -> None:
+        normalized = round(float(modulation), 1)
+        if not math.isfinite(normalized) or not 0.0 <= normalized <= 100.0:
+            return
 
         self._last_modulation_update_at = timestamp
-        self._modulation_source = normalized_source
-        self._modulation_raw_hex = f"0x{raw:02X}"
+        self._modulation_source = source
+        self._modulation_raw_hex = raw_hex
         self._set_sensor("boiler.burner_modulation", normalized, "%", timestamp, "Modulation", min_v=0, max_v=100)
         self._set_sensor("boiler.burner_power_percent", normalized, "%", timestamp, "Burner power", min_v=0, max_v=100)
 
@@ -537,9 +541,8 @@ class DataAggregator:
             elif query_type == 2 and len(resp) >= 1:
                 # Type 2: Setpoints
                 if len(resp) >= 1 and resp[0] != 0xFF:
-                    modulation_q2 = resp[0]
-                    self._set_sensor("boiler.burner_modulation_q2", modulation_q2, "%", ts, "Modulation (B511 type 2)")
-                    self._set_modulation(modulation_q2, ts, "B511_Q2_B0", raw_byte=resp[0])
+                    self._set_sensor("boiler.burner_modulation_q2", resp[0], "", ts,
+                                   "B511 type 2 byte 0 (raw status)")
 
                 if len(resp) >= 2 and resp[1] != 0xFF:
                     self._set_sensor("boiler.outdoor_cutoff_internal", resp[1], "Â°C", ts,
@@ -580,6 +583,18 @@ class DataAggregator:
                 val = int.from_bytes(resp[8:10], 'little', signed=True) / 256.0
                 self._set_sensor("boiler.outdoor_temperature", round(val, 1), "Â°C", ts,
                                "Outdoor Temp", min_v=-40.0, max_v=50.0)
+
+        # === B509: BAI00 modulation target register 0D2E00 ===
+        elif msg.name == "burner_modulation" and len(resp) >= 2:
+            raw_value = int.from_bytes(resp[:2], "little", signed=True)
+            modulation = raw_value / 10.0
+            if 0.0 <= modulation <= 100.0:
+                self._set_modulation(
+                    modulation,
+                    ts,
+                    "B509_0D2E00",
+                    raw_hex=f"0x{resp[1]:02X}{resp[0]:02X}",
+                )
 
         # === B509: Direct Room Temp (Primary Source) ===
         elif msg.name == "room_temp" and len(data) >= 2:

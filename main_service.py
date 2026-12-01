@@ -24,6 +24,7 @@ PUBLISH_INTERVAL_SECONDS = 5
 STATUS_POLL_INTERVAL_SECONDS = 60
 TEMPERATURE_POLL_INTERVAL_SECONDS = 65
 MODULATION_POLL_INTERVAL_SECONDS = 75
+SETPOINT_POLL_INTERVAL_SECONDS = 75
 STATISTICS_POLL_INTERVAL_SECONDS = 2.0
 STATISTICS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60.0
 MQTT_HEALTHCHECK_INTERVAL_SECONDS = 60
@@ -39,7 +40,8 @@ POLL_SOURCE_ADDR = 0x30
 POLL_DEST_ADDR = 0x08
 STATUS_QUERY_TYPE_0 = bytes([0x00])  # B511/00: status, pressure, flags
 STATUS_QUERY_TYPE_1 = bytes([0x01])  # B511/01: live temperatures
-STATUS_QUERY_TYPE_2 = bytes([0x02])  # B511/02: modulation/setpoints
+STATUS_QUERY_TYPE_2 = bytes([0x02])  # B511/02: boiler setpoints/status
+BURNER_MODULATION_REGISTER = bytes([0x0D, 0x2E, 0x00])  # B509 D.2E00, modulation %
 
 
 logging.basicConfig(
@@ -55,6 +57,7 @@ class BridgeLoopState:
     last_status_poll_monotonic: float = 0.0
     last_temperature_poll_monotonic: float = 0.0
     last_modulation_poll_monotonic: float = 0.0
+    last_setpoint_poll_monotonic: float = 0.0
     last_statistics_poll_monotonic: float = 0.0
     next_statistics_refresh_monotonic: float = 0.0
     statistics_query_index: int = 0
@@ -72,6 +75,18 @@ def _sensor_value(sensors: dict, key: str):
 
 
 def _is_modulation_update(message) -> bool:
+    if message.name != "burner_modulation":
+        return False
+
+    telegram = message.raw_telegram
+    response = telegram.response_data if telegram is not None else None
+    if not response or len(response) < 2:
+        return False
+    raw_value = int.from_bytes(response[:2], "little", signed=True)
+    return 0 <= raw_value / 10.0 <= 100.0
+
+
+def _is_setpoint_update(message) -> bool:
     if message.name != "status_temps" or message.query_data.get("query_type") != 2:
         return False
 
@@ -127,6 +142,10 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
 
         if _is_modulation_update(message):
             state.last_modulation_poll_monotonic = loop_now
+            force_publish = True
+
+        if _is_setpoint_update(message):
+            state.last_setpoint_poll_monotonic = loop_now
             force_publish = True
 
     return force_publish
@@ -219,6 +238,7 @@ def _ensure_serial_connection(
         state.last_status_poll_monotonic = 0.0
         state.last_temperature_poll_monotonic = 0.0
         state.last_modulation_poll_monotonic = 0.0
+        state.last_setpoint_poll_monotonic = 0.0
         return True
 
     return False
@@ -258,6 +278,7 @@ def _maybe_reset_adapter(
         state.last_status_poll_monotonic = 0.0
         state.last_temperature_poll_monotonic = 0.0
         state.last_modulation_poll_monotonic = 0.0
+        state.last_setpoint_poll_monotonic = 0.0
         return True
 
     return False
@@ -326,7 +347,7 @@ def _run_maintenance_cycle(
         modulation_age_s is None
         or (
             isinstance(modulation_age_s, (int, float))
-            and modulation_age_s > STATUS_STALE_THRESHOLD_SECONDS
+            and modulation_age_s > MODULATION_POLL_INTERVAL_SECONDS
         )
     )
 
@@ -341,9 +362,21 @@ def _run_maintenance_cycle(
             state.last_temperature_poll_monotonic = loop_now
             regular_poll_sent = True
 
+    if (loop_now - state.last_setpoint_poll_monotonic) >= SETPOINT_POLL_INTERVAL_SECONDS:
+        if _send_active_poll(connection, logger, "B511/02 setpoints", STATUS_QUERY_TYPE_2):
+            state.last_setpoint_poll_monotonic = loop_now
+            regular_poll_sent = True
+
     if should_poll_modulation and (loop_now - state.last_modulation_poll_monotonic) >= MODULATION_POLL_INTERVAL_SECONDS:
-        if _send_active_poll(connection, logger, "B511/02", STATUS_QUERY_TYPE_2):
-            state.last_modulation_poll_monotonic = loop_now
+        modulation_sent = _send_active_poll(
+            connection,
+            logger,
+            "B509 modulation register D.2E00",
+            BURNER_MODULATION_REGISTER,
+            secondary_command=0x09,
+        )
+        state.last_modulation_poll_monotonic = loop_now
+        if modulation_sent:
             regular_poll_sent = True
 
     if not state.statistics_cycle_queries and loop_now >= state.next_statistics_refresh_monotonic:

@@ -28,7 +28,7 @@ Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler
 - Outdoor temperature
 - Room temperature from boiler and MiPro controller
 - Water pressure
-- Burner modulation and a percentage alias exposed as burner power
+- Burner modulation read from BAI00 register D.2E00 and a percentage alias exposed as burner power
 - Boiler state code
 - Pump status
 - Heating active and DHW active flags
@@ -145,7 +145,7 @@ What this service does at runtime:
 - reads passive eBUS traffic
 - publishes Home Assistant discovery automatically
 - republishes live sensor values every few seconds
-- actively polls `B511/00`, `B511/01`, and `B511/02` when status data becomes stale
+- actively polls `B511/00`, `B511/01`, `B511/02`, and BAI00 modulation register `B509 0D2E00` when needed
 - polls B516 fuel statistics once per day in a short, paced read-only cycle
 - reconnects the serial link after long periods of bus silence
 

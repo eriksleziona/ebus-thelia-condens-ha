@@ -28,11 +28,11 @@ def analyze_telegram(telegram: EbusTelegram):
             query_type = data[0]
             cmd_name += f" (Type {query_type})"
     elif (pc, sc) == (0xB5, 0x04):
-        cmd_name = "B504_MODULATION"
+        cmd_name = "B504_CLOCK_OUTDOOR"
     elif (pc, sc) == (0xB5, 0x10):
         cmd_name = "B510_TARGET_FLOW"
     elif (pc, sc) == (0xB5, 0x09):
-        cmd_name = "B509_ROOM_TEMP"
+        cmd_name = "B509_MODULATION_D2E00" if data == bytes([0x0D, 0x2E, 0x00]) else "B509_ROOM_TEMP"
     elif (pc, sc) == (0xB5, 0x16):
         cmd_name = "B516_DATETIME"
 
@@ -49,12 +49,16 @@ def analyze_telegram(telegram: EbusTelegram):
 
         if query_type == 2 and len(resp) >= 5:
             print(f"\n🔍 B511 Type 2 Decoded:")
-            print(f"   byte[0] Modulation:     {resp[0]}%")
+            print(f"   byte[0] Status/mode:    {resp[0]} (not modulation)")
             print(f"   byte[1] Outdoor cutoff: {resp[1]}°C (RAW, not /2)")
             print(f"   byte[2] Max flow:       {resp[2] / 2.0:.1f}°C")
             print(f"   byte[3] DHW setpoint:   {resp[3] / 2.0:.1f}°C  ← WATCH THIS")
             if len(resp) >= 5:
                 print(f"   byte[4] Legionella:     {resp[4] / 2.0:.1f}°C")
+
+    elif (pc, sc) == (0xB5, 0x09) and data == bytes([0x0D, 0x2E, 0x00]) and len(resp) >= 2:
+        raw = int.from_bytes(resp[:2], "little", signed=True)
+        print(f"\n🔍 B509 D.2E00 modulation target: {raw / 10.0:.1f}%")
 
     elif (pc, sc) == (0xB5, 0x09) and len(data) >= 2:
         print(f"\n🔍 B509 Room Temp Decoded:")
@@ -73,10 +77,9 @@ def main():
     print("eBUS RAW TELEGRAM DEBUGGER")
     print("🔍 " * 20)
     print("\n📋 Instructions:")
-    print("   1. Let this run for 30 seconds")
-    print("   2. Change DHW setpoint 45°C → 50°C on MiPro")
-    print("   3. Watch for B511 Type 2 messages")
-    print("   4. Check if byte[3] changes from 90 (45*2) to 100 (50*2)")
+    print("   1. Let this run while the burner starts and stops")
+    print("   2. Watch for B509 0D2E00 responses")
+    print("   3. Modulation is little-endian response bytes / 10")
     print("\n" + "=" * 70)
 
     config = ConnectionConfig(port=PORT, baudrate=2400)

@@ -75,7 +75,7 @@ def analyze_b504(telegram: EbusTelegram) -> None:
     resp = telegram.response_data
 
     print(f"\n{'=' * 60}")
-    print(f"B504 - Modulation/Outdoor")
+    print(f"B504 - Clock/Outdoor")
     print(f"{'=' * 60}")
     print(f"Query data ({len(telegram.data)} bytes):")
     print(f"  {format_bytes(telegram.data)}")
@@ -90,7 +90,7 @@ def analyze_b504(telegram: EbusTelegram) -> None:
             val = resp[i]
             print(f"  byte[{i}] = {val:3d} (0x{val:02X})", end="")
             if i == 0:
-                print(f"  ← Modulation? {val}%")
+                print(f"  ← DCF/clock status")
             elif val == 255:
                 print(f"  ← 0xFF (N/A)")
             else:

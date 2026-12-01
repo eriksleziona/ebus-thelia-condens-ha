@@ -79,11 +79,9 @@ def main():
                     outdoor = int.from_bytes(resp[8:10], "little", signed=True) / 256.0
                     print(f"      Outdoor temperature: {outdoor:.1f}°C\n")
 
-            # B511 type 2 - also check for modulation here
+            # B511 type 2 byte 0 is status/mode, not modulation.
             elif cmd == "B511" and len(data) >= 1 and data[0] == 2 and len(resp) >= 2:
-                mod = resp[0]
-                if mod != 0xFF and mod <= 100:
-                    print(f"      📊 Modulation (from B511 type 2): {mod}%\n")
+                print(f"      B511/02 status byte 0: {resp[0]} (not modulation)\n")
 
             if count >= 20:
                 break

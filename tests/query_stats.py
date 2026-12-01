@@ -135,7 +135,7 @@ def main():
     stats_patterns = {
         "B511_00": "Extended status (pressure, etc.)",
         "B511_01": "Temperatures",
-        "B511_02": "Modulation/setpoints",
+        "B511_02": "Setpoints/status (not modulation)",
         "B512_00": "Possibly statistics type 0",
         "B512_01": "Possibly statistics type 1",
         "B512_02": "Possibly statistics type 2",
