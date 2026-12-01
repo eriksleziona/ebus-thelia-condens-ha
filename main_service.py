@@ -189,7 +189,9 @@ def _send_active_poll(
         secondary_command=secondary_command,
         data=payload,
         prepend_sync=True,
-        append_sync=True,
+        # A master-slave transaction continues with the slave ACK and reply;
+        # don't terminate our master part with SYNC before the slave responds.
+        append_sync=False,
     ):
         logger.info("Sent active poll %s", label)
         return True
