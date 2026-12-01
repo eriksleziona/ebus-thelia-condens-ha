@@ -36,7 +36,9 @@ ADAPTER_RESET_COOLDOWN_SECONDS = max(0.0, float(os.getenv("EBUS_ADAPTER_RESET_CO
 ADAPTER_RESET_SETTLE_SECONDS = max(0.0, float(os.getenv("EBUS_ADAPTER_RESET_SETTLE_SECONDS", "20")))
 ADAPTER_RESET_TIMEOUT_SECONDS = max(1.0, float(os.getenv("EBUS_ADAPTER_RESET_TIMEOUT_SECONDS", "30")))
 
-POLL_SOURCE_ADDR = 0x30
+# Use the standard ebusd master address. 0x30 can collide with installed
+# eBUS participants, which leaves active reads without a slave response.
+POLL_SOURCE_ADDR = 0x31
 POLL_DEST_ADDR = 0x08
 STATUS_QUERY_TYPE_0 = bytes([0x00])  # B511/00: status, pressure, flags
 STATUS_QUERY_TYPE_1 = bytes([0x01])  # B511/01: live temperatures
