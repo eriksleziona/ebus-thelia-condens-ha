@@ -30,6 +30,7 @@ Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler
 - Water pressure
 - Modulation demand from B511/02 response byte 1 or BAI00 register D.2E00
 - Actual burner fan speed in rpm from BAI00 register d.34 when that telegram is present on the bus
+- BAI00 diagnostic values when the boiler answers B509 reads: primary-circuit flow (d.29), heating-pump PWM (d.15), diverter-valve position (d.35), ionisation signal level (d.44), and target fan speed (d.33)
 - Boiler state code
 - Pump status
 - Heating active and DHW active flags
@@ -220,6 +221,7 @@ The automated suite covers:
 - The packaged metadata is enough for the base parser, but the MQTT bridge may still need `paho-mqtt` installed explicitly depending on how you set up the environment.
 - The `database` section in `config/config.yaml` is not wired into the main bridge runtime today.
 - B516 fuel statistics depend on boiler firmware support. The bridge ignores unsupported or malformed replies, so the consumption entities appear only when the boiler returns valid statistics.
+- B509 diagnostics are read one at a time every 45 seconds. Each of the five registers is revisited about every 3 minutes 45 seconds; unsupported registers remain unavailable in Home Assistant.
 - Some files inside `tests/` are manual debugging scripts rather than normal pytest modules.
 
 ## License

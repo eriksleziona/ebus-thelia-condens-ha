@@ -8,7 +8,13 @@ from datetime import datetime, timedelta
 from ebus_core.connection import ConnectionConfig, SerialConnection
 from thelia.adapter_reset import AdapterResetConfig, AdapterResetController
 from thelia.mqtt import HAMqttClient, STATUS_SENSOR_MAX_AGE_SECONDS
-from thelia.parser import DataAggregator, TheliaParser
+from thelia.parser import (
+    B509_DIAGNOSTIC_REGISTERS,
+    B509_DIAGNOSTIC_BY_NAME,
+    DataAggregator,
+    TheliaParser,
+    decode_b509_diagnostic,
+)
 
 # Configuration
 MQTT_BROKER = "192.168.1.84"
@@ -26,6 +32,7 @@ TEMPERATURE_POLL_INTERVAL_SECONDS = 65
 SETPOINT_POLL_INTERVAL_SECONDS = 75
 STATISTICS_POLL_INTERVAL_SECONDS = 2.0
 STATISTICS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60.0
+B509_DIAGNOSTIC_POLL_INTERVAL_SECONDS = 45.0
 MQTT_HEALTHCHECK_INTERVAL_SECONDS = 60
 SERIAL_IDLE_RECONNECT_SECONDS = 180.0
 MAIN_LOOP_SLEEP_SECONDS = 0.1
@@ -61,6 +68,8 @@ class BridgeLoopState:
     next_statistics_refresh_monotonic: float = 0.0
     statistics_query_index: int = 0
     statistics_cycle_queries: list = field(default_factory=list)
+    last_b509_diagnostic_poll_monotonic: float = 0.0
+    b509_diagnostic_query_index: int = 0
     raw_candidate_signatures: dict = field(default_factory=dict)
     last_mqtt_healthcheck_monotonic: float = 0.0
     adapter_reset_resume_at_monotonic: float = 0.0
@@ -237,6 +246,31 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
                     "B509 d.34 fan speed response invalid/missing src=0x%02X ack=%s raw=%s",
                     fan_telegram.source,
                     fan_telegram.slave_ack,
+                    response_hex,
+                )
+
+        if message.name in B509_DIAGNOSTIC_BY_NAME:
+            register = B509_DIAGNOSTIC_BY_NAME[message.name]
+            diagnostic_telegram = message.raw_telegram
+            response = diagnostic_telegram.response_data if diagnostic_telegram is not None else None
+            response_hex = response.hex().upper() if response else "none"
+            value = decode_b509_diagnostic(message.name, response or b"")
+            if value is not None:
+                logger.info(
+                    "B509 %s src=0x%02X ack=%s raw=%s value=%s",
+                    register["label"],
+                    diagnostic_telegram.source,
+                    diagnostic_telegram.slave_ack,
+                    response_hex,
+                    value,
+                )
+                force_publish = True
+            else:
+                logger.warning(
+                    "B509 %s response invalid/missing src=0x%02X ack=%s raw=%s",
+                    register["label"],
+                    diagnostic_telegram.source,
+                    diagnostic_telegram.slave_ack,
                     response_hex,
                 )
 
@@ -455,6 +489,27 @@ def _run_maintenance_cycle(
     if setpoint_poll_due:
         if _send_active_poll(connection, logger, "B511/02 setpoints", STATUS_QUERY_TYPE_2):
             state.last_setpoint_poll_monotonic = loop_now
+            regular_poll_sent = True
+
+    if (
+        not regular_poll_sent
+        and (loop_now - state.last_b509_diagnostic_poll_monotonic)
+        >= B509_DIAGNOSTIC_POLL_INTERVAL_SECONDS
+        and B509_DIAGNOSTIC_REGISTERS
+    ):
+        register = B509_DIAGNOSTIC_REGISTERS[state.b509_diagnostic_query_index]
+        sent = _send_active_poll(
+            connection,
+            logger,
+            register["label"],
+            register["query"],
+            secondary_command=0x09,
+        )
+        state.last_b509_diagnostic_poll_monotonic = loop_now
+        if sent:
+            state.b509_diagnostic_query_index = (
+                state.b509_diagnostic_query_index + 1
+            ) % len(B509_DIAGNOSTIC_REGISTERS)
             regular_poll_sent = True
 
     if not state.statistics_cycle_queries and loop_now >= state.next_statistics_refresh_monotonic:

@@ -22,6 +22,74 @@ EBUS_ADDRESSES = {
     0xFE: "broadcast",
 }
 
+# Read-only BAI00 diagnostic registers. Keep each request separate and poll
+# them slowly: some boiler/controller combinations reject B509 master reads.
+B509_DIAGNOSTIC_REGISTERS = (
+    {
+        "query": bytes([0x0D, 0xFB, 0x00]),
+        "name": "primary_circuit_flow_rate",
+        "label": "d.29 primary circuit flow rate",
+    },
+    {
+        "query": bytes([0x0D, 0x73, 0x00]),
+        "name": "heating_pump_pwm",
+        "label": "d.15 heating pump PWM",
+    },
+    {
+        "query": bytes([0x0D, 0x54, 0x00]),
+        "name": "diverter_valve_position",
+        "label": "d.35 diverter valve position",
+    },
+    {
+        "query": bytes([0x0D, 0xA4, 0x00]),
+        "name": "ionisation_signal_level",
+        "label": "d.44 ionisation signal level",
+    },
+    {
+        "query": bytes([0x0D, 0x24, 0x00]),
+        "name": "fan_target_speed",
+        "label": "d.33 target fan speed",
+    },
+)
+B509_DIAGNOSTIC_BY_QUERY = {item["query"]: item for item in B509_DIAGNOSTIC_REGISTERS}
+B509_DIAGNOSTIC_BY_NAME = {item["name"]: item for item in B509_DIAGNOSTIC_REGISTERS}
+
+
+def decode_b509_diagnostic(name: str, response: bytes):
+    """Decode a supported BAI00 diagnostic register, returning None if invalid."""
+    if not response:
+        return None
+
+    if name == "primary_circuit_flow_rate":
+        if len(response) < 2:
+            return None
+        raw = int.from_bytes(response[:2], "little")
+        value = raw / 100.0  # ebusd uin100; the BAI00 register is in m³/h.
+        return value if raw != 0xFFFF and value <= 20.0 else None
+
+    if name == "heating_pump_pwm":
+        value = response[0]
+        return value if value <= 100 else None
+
+    if name == "diverter_valve_position":
+        value = response[0]
+        return value if value <= 100 else None
+
+    if name == "ionisation_signal_level":
+        if len(response) < 2:
+            return None
+        raw = int.from_bytes(response[:2], "little", signed=True)
+        value = raw / 10.0
+        return value if 0.0 <= value <= 200.0 else None
+
+    if name == "fan_target_speed":
+        if len(response) < 2:
+            return None
+        value = int.from_bytes(response[:2], "little")
+        return value if value <= 12000 else None
+
+    return None
+
 
 def get_device_name(addr: int) -> str:
     return EBUS_ADDRESSES.get(addr, f"device_{addr:02X}")
@@ -129,6 +197,20 @@ class TheliaParser:
                 primary_command=0xB5,
                 secondary_command=0x09,
                 description="Boiler fan actual speed register d.34",
+            )
+
+        # Additional BAI00 diagnostics identified from the d-register map.
+        if (
+            telegram.primary_command == 0xB5
+            and telegram.secondary_command == 0x09
+            and telegram.data in B509_DIAGNOSTIC_BY_QUERY
+        ):
+            register = B509_DIAGNOSTIC_BY_QUERY[telegram.data]
+            msg_def = MessageDefinition(
+                name=register["name"],
+                primary_command=0xB5,
+                secondary_command=0x09,
+                description=f"Boiler {register['label']} register",
             )
 
         if not msg_def:
@@ -626,6 +708,60 @@ class DataAggregator:
                     min_v=0,
                     max_v=12000,
                 )
+
+        elif msg.name in B509_DIAGNOSTIC_BY_NAME:
+            value = decode_b509_diagnostic(msg.name, resp)
+            if value is not None:
+                if msg.name == "primary_circuit_flow_rate":
+                    self._set_sensor(
+                        "boiler.primary_circuit_flow_rate",
+                        value,
+                        "m³/h",
+                        ts,
+                        "Primary circuit water flow rate",
+                        min_v=0,
+                        max_v=20,
+                    )
+                elif msg.name == "heating_pump_pwm":
+                    self._set_sensor(
+                        "boiler.heating_pump_pwm_percent",
+                        value,
+                        "%",
+                        ts,
+                        "Heating pump PWM output",
+                        min_v=0,
+                        max_v=100,
+                    )
+                elif msg.name == "diverter_valve_position":
+                    self._set_sensor(
+                        "boiler.diverter_valve_position_percent",
+                        value,
+                        "%",
+                        ts,
+                        "Diverter valve position (0 heating, 100 DHW)",
+                        min_v=0,
+                        max_v=100,
+                    )
+                elif msg.name == "ionisation_signal_level":
+                    self._set_sensor(
+                        "boiler.ionisation_signal_level",
+                        value,
+                        "",
+                        ts,
+                        "Ionisation signal level",
+                        min_v=0,
+                        max_v=200,
+                    )
+                elif msg.name == "fan_target_speed":
+                    self._set_sensor(
+                        "boiler.fan_target_speed_rpm",
+                        value,
+                        "rpm",
+                        ts,
+                        "Burner fan target speed",
+                        min_v=0,
+                        max_v=12000,
+                    )
 
         # === B509: Direct Room Temp (Primary Source) ===
         elif msg.name == "room_temp" and len(data) >= 2:
