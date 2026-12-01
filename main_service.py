@@ -24,7 +24,6 @@ PUBLISH_INTERVAL_SECONDS = 5
 STATUS_POLL_INTERVAL_SECONDS = 60
 TEMPERATURE_POLL_INTERVAL_SECONDS = 65
 SETPOINT_POLL_INTERVAL_SECONDS = 75
-FAN_SPEED_POLL_INTERVAL_SECONDS = 75
 STATISTICS_POLL_INTERVAL_SECONDS = 2.0
 STATISTICS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60.0
 MQTT_HEALTHCHECK_INTERVAL_SECONDS = 60
@@ -43,7 +42,6 @@ POLL_DEST_ADDR = 0x08
 STATUS_QUERY_TYPE_0 = bytes([0x00])  # B511/00: status, pressure, flags
 STATUS_QUERY_TYPE_1 = bytes([0x01])  # B511/01: live temperatures
 STATUS_QUERY_TYPE_2 = bytes([0x02])  # B511/02: boiler setpoints/status
-BURNER_FAN_SPEED_REGISTER = bytes([0x0D, 0x83, 0x00])  # B509 d.34, actual fan speed RPM
 
 
 logging.basicConfig(
@@ -59,7 +57,6 @@ class BridgeLoopState:
     last_status_poll_monotonic: float = 0.0
     last_temperature_poll_monotonic: float = 0.0
     last_setpoint_poll_monotonic: float = 0.0
-    last_fan_speed_poll_monotonic: float = 0.0
     last_statistics_poll_monotonic: float = 0.0
     next_statistics_refresh_monotonic: float = 0.0
     statistics_query_index: int = 0
@@ -313,7 +310,6 @@ def _ensure_serial_connection(
         state.last_status_poll_monotonic = 0.0
         state.last_temperature_poll_monotonic = 0.0
         state.last_setpoint_poll_monotonic = 0.0
-        state.last_fan_speed_poll_monotonic = 0.0
         return True
 
     return False
@@ -353,7 +349,6 @@ def _maybe_reset_adapter(
         state.last_status_poll_monotonic = 0.0
         state.last_temperature_poll_monotonic = 0.0
         state.last_setpoint_poll_monotonic = 0.0
-        state.last_fan_speed_poll_monotonic = 0.0
         return True
 
     return False
@@ -434,17 +429,6 @@ def _run_maintenance_cycle(
     if setpoint_poll_due:
         if _send_active_poll(connection, logger, "B511/02 setpoints", STATUS_QUERY_TYPE_2):
             state.last_setpoint_poll_monotonic = loop_now
-            regular_poll_sent = True
-
-    if (loop_now - state.last_fan_speed_poll_monotonic) >= FAN_SPEED_POLL_INTERVAL_SECONDS:
-        if _send_active_poll(
-            connection,
-            logger,
-            "B509 d.34 actual fan speed",
-            BURNER_FAN_SPEED_REGISTER,
-            secondary_command=0x09,
-        ):
-            state.last_fan_speed_poll_monotonic = loop_now
             regular_poll_sent = True
 
     if not state.statistics_cycle_queries and loop_now >= state.next_statistics_refresh_monotonic:

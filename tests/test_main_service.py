@@ -7,7 +7,6 @@ from pathlib import Path
 from ebus_core.connection import ConnectionConfig
 from main_service import (
     ADAPTER_RESET_AFTER_IDLE_DISCONNECTS,
-    BURNER_FAN_SPEED_REGISTER,
     BridgeLoopState,
     MQTT_HEALTHCHECK_INTERVAL_SECONDS,
     SERIAL_IDLE_RECONNECT_SECONDS,
@@ -106,7 +105,6 @@ def test_cycle_polls_even_when_no_telegram_arrives(tmp_path):
         STATUS_QUERY_TYPE_0,
         STATUS_QUERY_TYPE_1,
         STATUS_QUERY_TYPE_2,
-        BURNER_FAN_SPEED_REGISTER,
     ]
 
 
