@@ -78,7 +78,10 @@ def decode_known_values(cmd: str, data: bytes, response: bytes) -> dict:
             pass
 
     elif cmd == "B504" and response and len(response) >= 1:
-        values["modulation"] = f"{response[0]}%"
+        values["dcf_state"] = f"0x{response[0]:02X}"
+        if len(response) >= 10:
+            outdoor_temp = int.from_bytes(response[8:10], "little", signed=True) / 256.0
+            values["outdoor_temp"] = f"{outdoor_temp:.1f}°C"
 
     return values
 

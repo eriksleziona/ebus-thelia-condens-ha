@@ -72,11 +72,12 @@ def _sensor_value(sensors: dict, key: str):
 
 
 def _is_modulation_update(message) -> bool:
-    return (
-        (message.name == "status_temps" and message.query_data.get("query_type") == 2)
-        or message.name == "modulation_outdoor"
-        or (message.name == "room_temp" and message.source == 0x08)
-    )
+    if message.name != "status_temps" or message.query_data.get("query_type") != 2:
+        return False
+
+    telegram = message.raw_telegram
+    response = telegram.response_data if telegram is not None else None
+    return bool(response and response[0] != 0xFF)
 
 
 def _publish_sensors_safe(mqtt_client: HAMqttClient, sensors: dict, logger: logging.Logger, reason: str) -> bool:

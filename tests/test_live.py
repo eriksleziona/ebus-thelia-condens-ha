@@ -66,7 +66,7 @@ def main():
             ts = msg.timestamp.strftime("%H:%M:%S")
 
             # Only show important messages
-            if msg.name in ("status_temps", "modulation_outdoor", "temp_setpoint", "room_temp"):
+            if msg.name in ("status_temps", "outdoor_status", "temp_setpoint", "room_temp"):
                 displayed += 1
                 if displayed <= 30:  # Limit output
                     print(f"[{count:3d}] {ts} {msg.name}")

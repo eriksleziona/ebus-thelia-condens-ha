@@ -183,18 +183,17 @@ register_message(MessageDefinition(
     ]
 ))
 
-# B504: Modulation and Outdoor Temperature
-# UPDATED: Extended to capture Byte 8/9 for Outdoor Temp
+# B504: Clock status and outdoor temperature
 register_message(MessageDefinition(
-    name="modulation_outdoor",
+    name="outdoor_status",
     primary_command=0xB5,
     secondary_command=0x04,
-    description="Modulation and outdoor temperature",
+    description="Clock status and outdoor temperature",
     fields=[
         FieldDefinition("query", 0, DataType.UINT8, ignore_invalid=False),
     ],
     response_fields=[
-        FieldDefinition("modulation", 0, DataType.UINT8, unit="%"),
+        FieldDefinition("dcf_state", 0, DataType.UINT8),
         # Fillers (Bytes 1-7 are usually 0xFF or invalid)
         FieldDefinition("byte1", 1, DataType.UINT8),
         FieldDefinition("byte2", 2, DataType.UINT8),

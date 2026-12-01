@@ -28,7 +28,7 @@ Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler
 - Outdoor temperature
 - Room temperature from boiler and MiPro controller
 - Water pressure
-- Burner modulation and burner power alias
+- Burner modulation and a percentage alias exposed as burner power
 - Boiler state code
 - Pump status
 - Heating active and DHW active flags

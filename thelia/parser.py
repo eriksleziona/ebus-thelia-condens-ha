@@ -198,7 +198,6 @@ class DataAggregator:
         self._last_telegram_at: Optional[datetime] = None
         self._last_status_at: Optional[datetime] = None
         self._last_modulation_update_at: Optional[datetime] = None
-        self._last_live_modulation_at: Optional[datetime] = None
         self._modulation_source = "unknown"
         self._modulation_raw_hex = "0x00"
 
@@ -317,8 +316,6 @@ class DataAggregator:
             normalized = 100
 
         self._last_modulation_update_at = timestamp
-        if not source.startswith("B511_Q2"):
-            self._last_live_modulation_at = timestamp
         self._modulation_source = normalized_source
         self._modulation_raw_hex = f"0x{raw:02X}"
         self._set_sensor("boiler.burner_modulation", normalized, "%", timestamp, "Modulation", min_v=0, max_v=100)
@@ -542,11 +539,7 @@ class DataAggregator:
                 if len(resp) >= 1 and resp[0] != 0xFF:
                     modulation_q2 = resp[0]
                     self._set_sensor("boiler.burner_modulation_q2", modulation_q2, "%", ts, "Modulation (B511 type 2)")
-                    live_age_s: Optional[float] = None
-                    if self._last_live_modulation_at is not None:
-                        live_age_s = max(0.0, (ts - self._last_live_modulation_at).total_seconds())
-                    if live_age_s is None or live_age_s > 120.0:
-                        self._set_modulation(modulation_q2, ts, "B511_Q2_B0", raw_byte=resp[0])
+                    self._set_modulation(modulation_q2, ts, "B511_Q2_B0", raw_byte=resp[0])
 
                 if len(resp) >= 2 and resp[1] != 0xFF:
                     self._set_sensor("boiler.outdoor_cutoff_internal", resp[1], "Â°C", ts,
@@ -579,13 +572,10 @@ class DataAggregator:
                 if 30 <= dhw_new <= 75:
                     self._set_sensor("boiler.dhw_setpoint_active", dhw_new, "Â°C", ts, "DHW Setpoint (Instant Write)")
 
-        # === B504: Outdoor ===
-        elif msg.name == "modulation_outdoor":
-            if len(resp) >= 1 and resp[0] != 0xFF:
-                modulation = resp[0]
-                self._set_modulation(modulation, ts, "B504_B0", raw_byte=resp[0])
-
-            # Confirmed via debug dump: Bytes 8-9 contain outdoor temp
+        # === B504: Clock and outdoor data ===
+        elif msg.name == "outdoor_status":
+            # B504 byte 0 is the clock/DCF status, not burner modulation.
+            # Outdoor temperature is carried in response bytes 8-9.
             if len(resp) >= 10:
                 val = int.from_bytes(resp[8:10], 'little', signed=True) / 256.0
                 self._set_sensor("boiler.outdoor_temperature", round(val, 1), "Â°C", ts,
@@ -600,11 +590,6 @@ class DataAggregator:
                                "Room Temperature (MiPro/controller)", min_v=1.0, max_v=40.0)
                 self._set_sensor("mipro.room_temperature", data[0] / 2.0, "Â°C", ts,
                                "Room Temperature (MiPro)", min_v=1.0, max_v=40.0)
-            elif msg.source == 0x08:
-                if data[0] != 0xFF:
-                    self._set_modulation(data[0], ts, "B509_B0", raw_byte=data[0])
-                if len(resp) >= 1 and resp[0] != 0xFF:
-                    self._set_modulation(resp[0], ts, "B509_R0", raw_byte=resp[0])
 
     def _extract_energy_statistics(self, data: bytes, resp: bytes, timestamp: datetime) -> None:
         """Decode B516 fuel statistics (the response value is an EXP float in Wh)."""

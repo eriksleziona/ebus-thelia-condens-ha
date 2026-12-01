@@ -71,11 +71,13 @@ def main():
                         print(" ✓")
                 print()
 
-            # B504 - modulation
+            # B504 byte 0 is clock status, not modulation. The outdoor
+            # temperature is carried in response bytes 8-9.
             elif cmd == "B504" and len(resp) >= 1:
-                mod = resp[0]
-                if mod != 0xFF:
-                    print(f"      📊 Modulation: {mod}%\n")
+                print(f"      Clock/DCF status: 0x{resp[0]:02X}")
+                if len(resp) >= 10:
+                    outdoor = int.from_bytes(resp[8:10], "little", signed=True) / 256.0
+                    print(f"      Outdoor temperature: {outdoor:.1f}°C\n")
 
             # B511 type 2 - also check for modulation here
             elif cmd == "B511" and len(data) >= 1 and data[0] == 2 and len(resp) >= 2:
