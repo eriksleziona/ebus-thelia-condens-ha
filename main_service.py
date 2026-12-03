@@ -141,6 +141,26 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
             logger.exception("Unexpected parser failure for telegram %s", telegram)
             continue
 
+        # Log every room-temperature B509 telegram, including repeated values.
+        # The generic raw-candidate logger below intentionally logs only when
+        # a payload changes, which hides a steady (possibly stale) reading.
+        if (
+            telegram.primary_command == 0xB5
+            and telegram.secondary_command == 0x09
+            and len(telegram.data) == 2
+            and telegram.source in (0x00, 0x10)
+            and telegram.destination == 0x08
+            and telegram.data[0] != 0xFF
+        ):
+            logger.info(
+                "B509 room temperature src=0x%02X dst=0x%02X data=%s temp=%.1fC offset_raw=0x%02X",
+                telegram.source,
+                telegram.destination,
+                telegram.data.hex().upper(),
+                telegram.data[0] / 2.0,
+                telegram.data[1],
+            )
+
         is_mipro_telegram = telegram.source == 0x10
         is_existing_raw_candidate = (
             telegram.primary_command == 0xB5
