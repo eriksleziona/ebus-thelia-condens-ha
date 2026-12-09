@@ -723,13 +723,7 @@ class HAMqttClient:
                 payload = "ON" if value else "OFF"
             else:
                 payload = str(value)
-            retain_state = key.startswith("boiler.gas_consumption")
-            if not self._publish_message(
-                topic,
-                payload,
-                retain=retain_state,
-                context=f"sensor:{key}",
-            ):
+            if not self._publish_message(topic, payload, context=f"sensor:{key}"):
                 self.restart(f"sensor publish failed for {key}")
                 return False
 
