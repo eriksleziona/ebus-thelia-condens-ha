@@ -39,6 +39,7 @@ Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler
 - Burner starts today, last 24h, and last 7d
 - Burner runtime totals and last cycle duration
 - MiPro gas consumption counters from B516 when supported by the boiler: current and previous month, monthly history for the last 12 months, lifetime totals, daily use, and current/previous year
+- B516 gas-consumption values are saved in the bridge runtime state and published to MQTT as retained values, so they can be restored after HA or bridge restarts
 - Software-calculated daily gas use (total, heating, and DHW) from changes in the B516 lifetime counters. The current statistics cycle runs once per day, so the delta is approximately the previous 24 hours and is attributed to the date of the new snapshot; the first valid snapshot establishes a baseline.
 - Home Assistant package for an estimated gas bill whose tariff values are adjustable in Home Assistant.
 - Freshness metrics such as `boiler.status_stale`, `boiler.status_last_update_s`, and `boiler.ebus_last_seen_s`
