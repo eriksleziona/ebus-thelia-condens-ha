@@ -93,12 +93,6 @@ class HAMqttClient:
                 "icon": "mdi:meter-gas",
                 "state_class": "total",
             },
-            "boiler.gas_cost_this_month_estimated_pln": {
-                "name": "Estimated Gas Bill This Month",
-                "unit": "PLN",
-                "icon": "mdi:cash-clock",
-                "state_class": "measurement",
-            },
             "boiler.room_temperature": {
                 "name": "Room Temperature",
                 "class": "temperature",
