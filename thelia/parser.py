@@ -413,26 +413,6 @@ class DataAggregator:
                     self._burner_start_events.append(parsed)
             self._prune_start_events(datetime.now())
 
-            persistent_sensors = data.get("persistent_sensors", {})
-            if isinstance(persistent_sensors, dict):
-                for name, stored in persistent_sensors.items():
-                    if not isinstance(name, str) or not isinstance(stored, dict):
-                        continue
-                    value = stored.get("value")
-                    if isinstance(value, bool) or not isinstance(value, (int, float)):
-                        continue
-                    if not math.isfinite(value):
-                        continue
-                    timestamp = self._parse_iso8601(stored.get("timestamp")) or datetime.now()
-                    self._set_sensor(
-                        name,
-                        value,
-                        str(stored.get("unit", "")),
-                        timestamp,
-                        str(stored.get("description", "")),
-                        persistent=True,
-                    )
-
             last_flame_state = data.get("last_flame_state")
             if isinstance(last_flame_state, bool):
                 self._last_flame_state = last_flame_state
@@ -492,19 +472,6 @@ class DataAggregator:
             "last_flame_off": self._to_iso8601(self._last_flame_off) if self._last_flame_off else None,
             "last_flame_state": self._last_flame_state,
             "burner_start_events": [self._to_iso8601(ev) for ev in self._burner_start_events],
-            "persistent_sensors": {
-                name: {
-                    "value": sensor["value"],
-                    "unit": sensor.get("unit", ""),
-                    "timestamp": self._to_iso8601(sensor["timestamp"]),
-                    "description": sensor.get("description", ""),
-                }
-                for name, sensor in self._sensors.items()
-                if sensor.get("persistent")
-                and isinstance(sensor.get("value"), (int, float))
-                and not isinstance(sensor.get("value"), bool)
-                and math.isfinite(sensor["value"])
-            },
             "gas_daily_calculation": {
                 "day": self._gas_daily_calculation_day,
                 "counters": self._gas_daily_calculation,
@@ -1014,10 +981,6 @@ class DataAggregator:
                     f"MiPro gas consumption ({alias.replace('_', ' ')})",
                     persistent=True,
                 )
-
-        # Preserve B516 lifetime, daily, monthly, and yearly values across a
-        # bridge restart. MQTT retained states independently cover HA restarts.
-        self._save_runtime_state()
 
     def _calculated_daily_gas_sensor_key(self, usage_name: str) -> str:
         return f"boiler.gas_consumption{usage_name}_today_calculated_kwh"
