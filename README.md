@@ -40,6 +40,7 @@ Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler
 - Burner runtime totals and last cycle duration
 - MiPro gas consumption counters from B516 when supported by the boiler: current and previous month, monthly history for the last 12 months, lifetime totals, daily use, and current/previous year
 - Software-calculated daily gas use (total, heating, and DHW) from changes in the B516 lifetime counters. The current statistics cycle runs once per day, so the delta is approximately the previous 24 hours and is attributed to the date of the new snapshot; the first valid snapshot establishes a baseline.
+- Estimated gross gas bill for the current calendar month from the B516 monthly kWh counter, using net rates and 23% VAT from the December 2026 invoice. The estimate includes one month of fixed charges; update the tariff constants in `thelia/parser.py` when rates change. Calendar-month statistics may differ slightly from the invoice reading period.
 - Freshness metrics such as `boiler.status_stale`, `boiler.status_last_update_s`, and `boiler.ebus_last_seen_s`
 - A few raw helper bytes for ongoing reverse engineering
 

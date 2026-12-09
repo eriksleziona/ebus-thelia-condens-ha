@@ -6,6 +6,7 @@ import logging
 import json
 import math
 import struct
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, Any, Optional, List, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -47,6 +48,32 @@ MIPRO_B524_QUERIES = {
         "description": "MiPro zone 1 relative humidity (B524)",
     },
 }
+
+# Net rates copied from the user's December 2026 gas invoice. These produce an
+# approximate month-to-date bill from the boiler's B516 kWh counter.
+GAS_SUBSCRIPTION_FEE_NET_PLN = Decimal("10.02")
+GAS_DISTRIBUTION_FIXED_NET_PLN = Decimal("37.82")
+GAS_FUEL_NET_PLN_PER_KWH = Decimal("0.19729")
+GAS_DISTRIBUTION_VARIABLE_NET_PLN_PER_KWH = Decimal("0.06087")
+GAS_VAT_RATE = Decimal("0.23")
+
+
+def estimate_monthly_gas_bill_gross_pln(energy_kwh: float) -> float:
+    """Estimate invoice gross total, rounding each tariff line like the bill."""
+    cents = Decimal("0.01")
+    kwh = Decimal(str(energy_kwh))
+    fuel_net = (kwh * GAS_FUEL_NET_PLN_PER_KWH).quantize(cents, rounding=ROUND_HALF_UP)
+    distribution_variable_net = (
+        kwh * GAS_DISTRIBUTION_VARIABLE_NET_PLN_PER_KWH
+    ).quantize(cents, rounding=ROUND_HALF_UP)
+    net_total = (
+        GAS_SUBSCRIPTION_FEE_NET_PLN
+        + GAS_DISTRIBUTION_FIXED_NET_PLN
+        + fuel_net
+        + distribution_variable_net
+    )
+    vat = (net_total * GAS_VAT_RATE).quantize(cents, rounding=ROUND_HALF_UP)
+    return float(net_total + vat)
 
 # Read-only BAI00 diagnostic registers. Keep each request separate and poll
 # them slowly: some boiler/controller combinations reject B509 master reads.
@@ -981,6 +1008,16 @@ class DataAggregator:
                     f"MiPro gas consumption ({alias.replace('_', ' ')})",
                     persistent=True,
                 )
+                if alias == "this_month" and usage_name == "":
+                    self._set_sensor(
+                        "boiler.gas_cost_this_month_estimated_pln",
+                        estimate_monthly_gas_bill_gross_pln(energy_kwh),
+                        "PLN",
+                        timestamp,
+                        "Estimated gross gas bill from current calendar-month B516 kWh, invoice tariff rates, and one month of fixed charges",
+                        min_v=0,
+                        persistent=True,
+                    )
 
     def _calculated_daily_gas_sensor_key(self, usage_name: str) -> str:
         return f"boiler.gas_consumption{usage_name}_today_calculated_kwh"
