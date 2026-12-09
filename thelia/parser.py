@@ -22,6 +22,30 @@ EBUS_ADDRESSES = {
     0xFE: "broadcast",
 }
 
+ROOM_CONTROLLER_ADDR = 0x15
+MIPRO_ROOM_TEMP_B524_QUERY = bytes.fromhex("020003000F00")
+MIPRO_ROOM_HUMIDITY_B524_QUERY = bytes.fromhex("020003002800")
+MIPRO_B524_QUERIES = {
+    MIPRO_ROOM_TEMP_B524_QUERY: {
+        "name": "mipro_room_temperature_b524",
+        "label": "MiPro zone 1 room temperature",
+        "sensor_key": "mipro.room_temperature_b524",
+        "min": -20.0,
+        "max": 60.0,
+        "unit": "°C",
+        "description": "MiPro zone 1 room temperature (B524)",
+    },
+    MIPRO_ROOM_HUMIDITY_B524_QUERY: {
+        "name": "mipro_room_humidity_b524",
+        "label": "MiPro zone 1 room humidity",
+        "sensor_key": "mipro.room_humidity",
+        "min": 0.0,
+        "max": 100.0,
+        "unit": "%",
+        "description": "MiPro zone 1 relative humidity (B524)",
+    },
+}
+
 # Read-only BAI00 diagnostic registers. Keep each request separate and poll
 # them slowly: some boiler/controller combinations reject B509 master reads.
 B509_DIAGNOSTIC_REGISTERS = (
@@ -213,6 +237,23 @@ class TheliaParser:
                 description=f"Boiler {register['label']} register",
             )
 
+        # B524 zone measurements are read from the MiPro room-controller
+        # address. Their response echoes the final four request bytes and then
+        # carries the value as an EXP (little-endian float).
+        if (
+            telegram.primary_command == 0xB5
+            and telegram.secondary_command == 0x24
+            and telegram.destination == ROOM_CONTROLLER_ADDR
+            and telegram.data in MIPRO_B524_QUERIES
+        ):
+            register = MIPRO_B524_QUERIES[telegram.data]
+            msg_def = MessageDefinition(
+                name=register["name"],
+                primary_command=0xB5,
+                secondary_command=0x24,
+                description=register["label"],
+            )
+
         if not msg_def:
             self.stats["unknown"] += 1
             raw_resp = telegram.response_data.hex() if telegram.response_data else ""
@@ -308,6 +349,11 @@ class DataAggregator:
         self._last_modulation_update_at: Optional[datetime] = None
         self._modulation_source = "unknown"
         self._modulation_raw_hex = "0x00"
+        self._gas_daily_calculation_day: Optional[str] = None
+        self._gas_daily_calculation = {
+            usage: {"last_total_kwh": None, "daily_kwh": 0.0, "observed": False}
+            for usage in ("", "_heating", "_dhw")
+        }
 
         self._load_runtime_state()
 
@@ -374,6 +420,39 @@ class DataAggregator:
                     self._last_flame_state = True
                 elif normalized in ("off", "false", "0"):
                     self._last_flame_state = False
+
+            gas_state = data.get("gas_daily_calculation", {})
+            if isinstance(gas_state, dict):
+                day = gas_state.get("day")
+                if isinstance(day, str):
+                    self._gas_daily_calculation_day = day
+                counters = gas_state.get("counters", {})
+                if isinstance(counters, dict):
+                    for usage, state in self._gas_daily_calculation.items():
+                        stored = counters.get(usage)
+                        if not isinstance(stored, dict):
+                            continue
+                        last_total = stored.get("last_total_kwh")
+                        daily_total = stored.get("daily_kwh", 0.0)
+                        if isinstance(last_total, (int, float)) and math.isfinite(last_total) and last_total >= 0:
+                            state["last_total_kwh"] = float(last_total)
+                        if isinstance(daily_total, (int, float)) and math.isfinite(daily_total) and daily_total >= 0:
+                            state["daily_kwh"] = float(daily_total)
+                        state["observed"] = bool(stored.get("observed", False))
+
+                if self._gas_daily_calculation_day == datetime.now().date().isoformat():
+                    restored_at = datetime.now()
+                    for usage, state in self._gas_daily_calculation.items():
+                        if state["observed"]:
+                            self._set_sensor(
+                                self._calculated_daily_gas_sensor_key(usage),
+                                state["daily_kwh"],
+                                "kWh",
+                                restored_at,
+                                "Calculated daily gas use from lifetime B516 counter deltas; approximately since the previous daily snapshot",
+                                min_v=0,
+                                persistent=True,
+                            )
         except Exception as e:
             self.logger.warning(f"Could not load runtime state from {self._state_file}: {e}")
 
@@ -391,6 +470,10 @@ class DataAggregator:
             "last_flame_off": self._to_iso8601(self._last_flame_off) if self._last_flame_off else None,
             "last_flame_state": self._last_flame_state,
             "burner_start_events": [self._to_iso8601(ev) for ev in self._burner_start_events],
+            "gas_daily_calculation": {
+                "day": self._gas_daily_calculation_day,
+                "counters": self._gas_daily_calculation,
+            },
         }
 
         try:
@@ -428,6 +511,7 @@ class DataAggregator:
 
     def _publish_runtime_metrics(self, timestamp: datetime) -> None:
         self._prune_start_events(timestamp)
+        self._rollover_calculated_gas_day(timestamp)
         self._publish_flame_metrics(timestamp)
 
         if self._last_telegram_at is not None:
@@ -547,8 +631,32 @@ class DataAggregator:
         data = telegram.data or b''
         resp = telegram.response_data or b''
 
+        # === B524: MiPro room measurements ===
+        if msg.name in (item["name"] for item in MIPRO_B524_QUERIES.values()):
+            register = MIPRO_B524_QUERIES.get(data)
+            if (
+                register is not None
+                and telegram.slave_ack == EbusTelegram.ACK
+                and len(resp) >= 8
+                and resp[:4] == data[2:6]
+            ):
+                try:
+                    value = struct.unpack("<f", resp[4:8])[0]
+                except struct.error:
+                    value = float("nan")
+                if math.isfinite(value) and register["min"] <= value <= register["max"]:
+                    self._set_sensor(
+                        register["sensor_key"],
+                        round(value, 2),
+                        register["unit"],
+                        ts,
+                        register["description"],
+                        min_v=register["min"],
+                        max_v=register["max"],
+                    )
+
         # === B511: Status/Temps ===
-        if msg.name == "status_temps" and len(data) >= 1:
+        elif msg.name == "status_temps" and len(data) >= 1:
             query_type = data[0]
 
             if query_type == 1 and len(resp) >= 6:
@@ -845,6 +953,13 @@ class DataAggregator:
             persistent=True,
         )
 
+        # Derive a software daily-use value from the lifetime counters. The
+        # stats cycle currently runs once a day, so the delta represents use
+        # since the previous daily snapshot and is assigned to this snapshot's
+        # local calendar date.
+        if period == 0:
+            self._update_calculated_daily_gas(usage_name, energy_kwh, timestamp)
+
         if period == 2:
             current_month = (timestamp.year, timestamp.month)
             previous_month = (
@@ -864,6 +979,59 @@ class DataAggregator:
                     f"MiPro gas consumption ({alias.replace('_', ' ')})",
                     persistent=True,
                 )
+
+    def _calculated_daily_gas_sensor_key(self, usage_name: str) -> str:
+        return f"boiler.gas_consumption{usage_name}_today_calculated_kwh"
+
+    def _rollover_calculated_gas_day(self, timestamp: datetime) -> None:
+        day = timestamp.date().isoformat()
+        if self._gas_daily_calculation_day == day:
+            return
+
+        self._gas_daily_calculation_day = day
+        for usage, state in self._gas_daily_calculation.items():
+            state["daily_kwh"] = 0.0
+            if state["observed"]:
+                self._set_sensor(
+                    self._calculated_daily_gas_sensor_key(usage),
+                    0.0,
+                    "kWh",
+                    timestamp,
+                    "Calculated daily gas use; deltas from lifetime B516 snapshots are assigned to the snapshot date",
+                    min_v=0,
+                    persistent=True,
+                )
+        self._save_runtime_state()
+
+    def _update_calculated_daily_gas(self, usage_name: str, total_kwh: float, timestamp: datetime) -> None:
+        self._rollover_calculated_gas_day(timestamp)
+        state = self._gas_daily_calculation[usage_name]
+        previous_total = state["last_total_kwh"]
+        state["last_total_kwh"] = total_kwh
+
+        if previous_total is not None:
+            delta_kwh = total_kwh - previous_total
+            if 0.0 <= delta_kwh <= 1000.0:
+                state["daily_kwh"] = round(state["daily_kwh"] + delta_kwh, 3)
+                state["observed"] = True
+                self._set_sensor(
+                    self._calculated_daily_gas_sensor_key(usage_name),
+                    state["daily_kwh"],
+                    "kWh",
+                    timestamp,
+                    "Calculated daily gas use from lifetime B516 counter deltas; approximately since the previous daily snapshot",
+                    min_v=0,
+                    persistent=True,
+                )
+            elif delta_kwh < 0.0 or delta_kwh > 1000.0:
+                self.logger.warning(
+                    "Rebased B516 lifetime gas counter usage=%s previous=%.3f kWh current=%.3f kWh",
+                    usage_name or "all",
+                    previous_total,
+                    total_kwh,
+                )
+
+        self._save_runtime_state()
 
     def _set_sensor(self, name: str, value: Any, unit: str,
                    timestamp: datetime, description: str = "",

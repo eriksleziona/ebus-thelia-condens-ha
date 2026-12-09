@@ -11,6 +11,9 @@ from thelia.mqtt import HAMqttClient, STATUS_SENSOR_MAX_AGE_SECONDS
 from thelia.parser import (
     B509_DIAGNOSTIC_BY_NAME,
     DataAggregator,
+    MIPRO_ROOM_HUMIDITY_B524_QUERY,
+    MIPRO_ROOM_TEMP_B524_QUERY,
+    ROOM_CONTROLLER_ADDR,
     TheliaParser,
     decode_b509_diagnostic,
 )
@@ -29,6 +32,7 @@ PUBLISH_INTERVAL_SECONDS = 5
 STATUS_POLL_INTERVAL_SECONDS = 60
 TEMPERATURE_POLL_INTERVAL_SECONDS = 65
 SETPOINT_POLL_INTERVAL_SECONDS = 75
+MIPRO_B524_POLL_INTERVAL_SECONDS = 60
 STATISTICS_POLL_INTERVAL_SECONDS = 2.0
 STATISTICS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60.0
 MQTT_HEALTHCHECK_INTERVAL_SECONDS = 60
@@ -47,6 +51,10 @@ POLL_DEST_ADDR = 0x08
 STATUS_QUERY_TYPE_0 = bytes([0x00])  # B511/00: status, pressure, flags
 STATUS_QUERY_TYPE_1 = bytes([0x01])  # B511/01: live temperatures
 STATUS_QUERY_TYPE_2 = bytes([0x02])  # B511/02: boiler setpoints/status
+MIPRO_B524_QUERIES = (
+    (MIPRO_ROOM_TEMP_B524_QUERY, "MiPro B524 room temperature"),
+    (MIPRO_ROOM_HUMIDITY_B524_QUERY, "MiPro B524 room humidity"),
+)
 
 
 logging.basicConfig(
@@ -62,6 +70,8 @@ class BridgeLoopState:
     last_status_poll_monotonic: float = 0.0
     last_temperature_poll_monotonic: float = 0.0
     last_setpoint_poll_monotonic: float = 0.0
+    last_mipro_b524_poll_monotonic: float = 0.0
+    mipro_b524_query_index: int = 0
     last_statistics_poll_monotonic: float = 0.0
     next_statistics_refresh_monotonic: float = 0.0
     statistics_query_index: int = 0
@@ -164,7 +174,7 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
         is_mipro_telegram = telegram.source == 0x10
         is_existing_raw_candidate = (
             telegram.primary_command == 0xB5
-            and telegram.secondary_command in (0x04, 0x09, 0x11)
+            and telegram.secondary_command in (0x04, 0x09, 0x11, 0x24)
         )
         if is_mipro_telegram or is_existing_raw_candidate:
             raw_response = telegram.response_data
@@ -187,6 +197,22 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
                     raw_response.hex().upper() if raw_response else "none",
                 )
                 state.raw_candidate_signatures[source_key] = signature
+
+        if (
+            telegram.source == POLL_SOURCE_ADDR
+            and telegram.destination == ROOM_CONTROLLER_ADDR
+            and telegram.primary_command == 0xB5
+            and telegram.secondary_command == 0x24
+            and telegram.data in (MIPRO_ROOM_TEMP_B524_QUERY, MIPRO_ROOM_HUMIDITY_B524_QUERY)
+        ):
+            response_hex = telegram.response_data.hex().upper() if telegram.response_data else "none"
+            logger.info(
+                "B524 room-controller response dst=0x%02X query=%s ack=%s raw=%s",
+                telegram.destination,
+                telegram.data.hex().upper(),
+                telegram.slave_ack,
+                response_hex,
+            )
 
         if message.name == "burner_modulation":
             register_telegram = message.raw_telegram
@@ -367,10 +393,11 @@ def _send_active_poll(
     payload: bytes,
     primary_command: int = 0xB5,
     secondary_command: int = 0x11,
+    destination: int = POLL_DEST_ADDR,
 ) -> bool:
     if connection.send_query(
         source=POLL_SOURCE_ADDR,
-        destination=POLL_DEST_ADDR,
+        destination=destination,
         primary_command=primary_command,
         secondary_command=secondary_command,
         data=payload,
@@ -568,6 +595,23 @@ def _run_maintenance_cycle(
     if setpoint_poll_due:
         if _send_active_poll(connection, logger, "B511/02 setpoints", STATUS_QUERY_TYPE_2):
             state.last_setpoint_poll_monotonic = loop_now
+            regular_poll_sent = True
+
+    if (
+        not regular_poll_sent
+        and (loop_now - state.last_mipro_b524_poll_monotonic) >= MIPRO_B524_POLL_INTERVAL_SECONDS
+    ):
+        query, label = MIPRO_B524_QUERIES[state.mipro_b524_query_index]
+        if _send_active_poll(
+            connection,
+            logger,
+            label,
+            query,
+            secondary_command=0x24,
+            destination=ROOM_CONTROLLER_ADDR,
+        ):
+            state.last_mipro_b524_poll_monotonic = loop_now
+            state.mipro_b524_query_index = (state.mipro_b524_query_index + 1) % len(MIPRO_B524_QUERIES)
             regular_poll_sent = True
 
     if not state.statistics_cycle_queries and loop_now >= state.next_statistics_refresh_monotonic:

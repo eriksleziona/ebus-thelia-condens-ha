@@ -72,6 +72,27 @@ class HAMqttClient:
                 "icon": "mdi:sun-thermometer",
                 "state_class": "measurement",
             },
+            "boiler.gas_consumption_today_calculated_kwh": {
+                "name": "Gas Consumption Today Calculated",
+                "class": "energy",
+                "unit": "kWh",
+                "icon": "mdi:meter-gas",
+                "state_class": "total",
+            },
+            "boiler.gas_consumption_heating_today_calculated_kwh": {
+                "name": "Gas Consumption Heating Today Calculated",
+                "class": "energy",
+                "unit": "kWh",
+                "icon": "mdi:meter-gas",
+                "state_class": "total",
+            },
+            "boiler.gas_consumption_dhw_today_calculated_kwh": {
+                "name": "Gas Consumption DHW Today Calculated",
+                "class": "energy",
+                "unit": "kWh",
+                "icon": "mdi:meter-gas",
+                "state_class": "total",
+            },
             "boiler.room_temperature": {
                 "name": "Room Temperature",
                 "class": "temperature",
@@ -85,6 +106,20 @@ class HAMqttClient:
                 "icon": "mdi:sofa-outline",
                 "state_class": "measurement",
                 "expire_after": STATUS_SENSOR_EXPIRE_AFTER_SECONDS,
+            },
+            "mipro.room_temperature_b524": {
+                "name": "Room Temperature (MiPro B524)",
+                "class": "temperature",
+                "icon": "mdi:sofa-outline",
+                "state_class": "measurement",
+                "expire_after": 600,
+            },
+            "mipro.room_humidity": {
+                "name": "Room Humidity (MiPro)",
+                "unit": "%",
+                "icon": "mdi:water-percent",
+                "state_class": "measurement",
+                "expire_after": 600,
             },
             "boiler.water_pressure": {
                 "name": "System Pressure",
