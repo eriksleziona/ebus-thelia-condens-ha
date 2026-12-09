@@ -11,8 +11,10 @@ from thelia.mqtt import HAMqttClient, STATUS_SENSOR_MAX_AGE_SECONDS
 from thelia.parser import (
     B509_DIAGNOSTIC_BY_NAME,
     DataAggregator,
+    MIPRO_B524_TARGET_ADDRS,
     MIPRO_ROOM_HUMIDITY_B524_QUERY,
     MIPRO_ROOM_TEMP_B524_QUERY,
+    MIPRO_CONTROLLER_ADDR,
     ROOM_CONTROLLER_ADDR,
     TheliaParser,
     decode_b509_diagnostic,
@@ -52,8 +54,10 @@ STATUS_QUERY_TYPE_0 = bytes([0x00])  # B511/00: status, pressure, flags
 STATUS_QUERY_TYPE_1 = bytes([0x01])  # B511/01: live temperatures
 STATUS_QUERY_TYPE_2 = bytes([0x02])  # B511/02: boiler setpoints/status
 MIPRO_B524_QUERIES = (
-    (MIPRO_ROOM_TEMP_B524_QUERY, "MiPro B524 room temperature"),
-    (MIPRO_ROOM_HUMIDITY_B524_QUERY, "MiPro B524 room humidity"),
+    (ROOM_CONTROLLER_ADDR, MIPRO_ROOM_TEMP_B524_QUERY, "MiPro B524 room temperature at 0x15"),
+    (ROOM_CONTROLLER_ADDR, MIPRO_ROOM_HUMIDITY_B524_QUERY, "MiPro B524 room humidity at 0x15"),
+    (MIPRO_CONTROLLER_ADDR, MIPRO_ROOM_TEMP_B524_QUERY, "MiPro B524 room temperature at 0x10"),
+    (MIPRO_CONTROLLER_ADDR, MIPRO_ROOM_HUMIDITY_B524_QUERY, "MiPro B524 room humidity at 0x10"),
 )
 
 
@@ -200,7 +204,7 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
 
         if (
             telegram.source == POLL_SOURCE_ADDR
-            and telegram.destination == ROOM_CONTROLLER_ADDR
+            and telegram.destination in MIPRO_B524_TARGET_ADDRS
             and telegram.primary_command == 0xB5
             and telegram.secondary_command == 0x24
             and telegram.data in (MIPRO_ROOM_TEMP_B524_QUERY, MIPRO_ROOM_HUMIDITY_B524_QUERY)
@@ -601,14 +605,14 @@ def _run_maintenance_cycle(
         not regular_poll_sent
         and (loop_now - state.last_mipro_b524_poll_monotonic) >= MIPRO_B524_POLL_INTERVAL_SECONDS
     ):
-        query, label = MIPRO_B524_QUERIES[state.mipro_b524_query_index]
+        destination, query, label = MIPRO_B524_QUERIES[state.mipro_b524_query_index]
         if _send_active_poll(
             connection,
             logger,
             label,
             query,
             secondary_command=0x24,
-            destination=ROOM_CONTROLLER_ADDR,
+            destination=destination,
         ):
             state.last_mipro_b524_poll_monotonic = loop_now
             state.mipro_b524_query_index = (state.mipro_b524_query_index + 1) % len(MIPRO_B524_QUERIES)

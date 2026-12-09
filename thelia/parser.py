@@ -23,6 +23,8 @@ EBUS_ADDRESSES = {
 }
 
 ROOM_CONTROLLER_ADDR = 0x15
+MIPRO_CONTROLLER_ADDR = 0x10
+MIPRO_B524_TARGET_ADDRS = (ROOM_CONTROLLER_ADDR, MIPRO_CONTROLLER_ADDR)
 MIPRO_ROOM_TEMP_B524_QUERY = bytes.fromhex("020003000F00")
 MIPRO_ROOM_HUMIDITY_B524_QUERY = bytes.fromhex("020003002800")
 MIPRO_B524_QUERIES = {
@@ -243,7 +245,7 @@ class TheliaParser:
         if (
             telegram.primary_command == 0xB5
             and telegram.secondary_command == 0x24
-            and telegram.destination == ROOM_CONTROLLER_ADDR
+            and telegram.destination in MIPRO_B524_TARGET_ADDRS
             and telegram.data in MIPRO_B524_QUERIES
         ):
             register = MIPRO_B524_QUERIES[telegram.data]

@@ -27,7 +27,7 @@ Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler
 - DHW tank temperature
 - Outdoor temperature
 - Room temperature from boiler and MiPro controller
-- Read-only MiPro B524 room-temperature and relative-humidity queries when the room controller at address `0x15` supports the zone 1 registers
+- Read-only MiPro B524 room-temperature and relative-humidity queries to candidate controller addresses `0x15` and `0x10`, when the device supports the zone 1 registers
 - Water pressure
 - Modulation demand from B511/02 response byte 1 or BAI00 register D.2E00
 - Actual burner fan speed in rpm from BAI00 register d.34 when that telegram is present on the bus
