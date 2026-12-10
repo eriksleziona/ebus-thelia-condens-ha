@@ -1,0 +1,285 @@
+title: THELIA CONTROL
+views:
+  - title: Overview
+    path: thelia
+    icon: mdi:fire
+    theme: Backend-selected
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: custom:mushroom-title-card
+            title: THELIA CONTROL
+            subtitle: Saunier Duval Thelia Condens · Live monitoring
+          - type: custom:mushroom-chips-card
+            alignment: start
+            chips:
+              - type: entity
+                entity: binary_sensor.saunier_duval_thelia_condens_thelia_heating_mode
+                name: CO
+                content_info: name
+              - type: entity
+                entity: binary_sensor.saunier_duval_thelia_condens_thelia_burner_flame
+                name: Palnik
+                content_info: name
+              - type: entity
+                entity: binary_sensor.saunier_duval_thelia_condens_thelia_dhw_charging_mode
+                name: CWU
+                content_info: name
+              - type: entity
+                entity: binary_sensor.saunier_duval_thelia_condens_thelia_pump_status_2
+                name: Pompa
+                content_info: name
+              - type: entity
+                entity: binary_sensor.saunier_duval_thelia_condens_thelia_status_stale
+                name: Dane stale
+                content_info: name
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_boiler_flow_temperature
+                name: Zasilanie kotła
+                icon: mdi:thermometer-chevron-up
+                primary_info: state
+                secondary_info: name
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_boiler_return_temperature
+                name: Powrót kotła
+                icon: mdi:thermometer-chevron-down
+                primary_info: state
+                secondary_info: name
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_outdoor_temperature
+                name: Temperatura zewnętrzna
+                icon: mdi:weather-cloudy
+                primary_info: state
+                secondary_info: name
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_mipro_room_temperature
+                name: Temperatura MiPro
+                icon: mdi:home-thermometer
+                primary_info: state
+                secondary_info: name
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_flow_return_delta
+                name: Delta zasilanie–powrót
+                icon: mdi:delta
+                primary_info: state
+                secondary_info: name
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_system_pressure
+                name: Ciśnienie instalacji
+                icon: mdi:gauge
+                primary_info: state
+                secondary_info: name
+          - type: custom:mushroom-template-card
+            primary: Modulacja palnika
+            secondary: >-
+              {{
+              states('sensor.saunier_duval_thelia_condens_thelia_burner_modulation')
+              }} % · Moc: {{
+              states('sensor.saunier_duval_thelia_condens_thelia_burner_power')
+              }} %
+            icon: mdi:fire
+            icon_color: >-
+              {% if
+              is_state('binary_sensor.saunier_duval_thelia_condens_thelia_burner_flame',
+              'on') %}
+                deep-orange
+              {% else %}
+                disabled
+              {% endif %}
+            entity: sensor.saunier_duval_thelia_condens_thelia_burner_modulation
+            tap_action:
+              action: more-info
+          - type: custom:mushroom-template-card
+            primary: Stan kotła
+            secondary: >-
+              Kod stanu: {{
+              states('sensor.saunier_duval_thelia_condens_thelia_boiler_state_code')
+              }} · eBUS: {{
+              states('sensor.saunier_duval_thelia_condens_thelia_ebus_last_seen_age')
+              }} s temu
+            icon: mdi:radiator
+            icon_color: blue
+      - type: grid
+        cards:
+          - type: custom:mushroom-title-card
+            title: Gas analytics
+            subtitle: Zużycie energii gazowej · kWh
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_total_kwh
+                name: Zużycie całkowite
+                icon: mdi:counter
+                primary_info: state
+                secondary_info: name
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_last_month_kwh
+                name: Ostatni miesiąc
+                icon: mdi:calendar-month
+                primary_info: state
+                secondary_info: name
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_heating_total_kwh
+                name: CO – całkowite
+                icon: mdi:radiator
+                primary_info: state
+                secondary_info: name
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_dhw_total_kwh
+                name: CWU – całkowite
+                icon: mdi:water-boiler
+                primary_info: state
+                secondary_info: name
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Historia miesięcznego zużycia
+              show_states: false
+            graph_span: 23months
+            apex_config:
+              chart:
+                height: 300
+              plotOptions:
+                bar:
+                  columnWidth: 65%
+              xaxis:
+                type: datetime
+                labels:
+                  datetimeFormatter:
+                    month: MMM yy
+              yaxis:
+                title:
+                  text: kWh
+            series:
+              - entity: sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_total_kwh
+                name: Zużycie gazu
+                type: column
+                color: "#3B82F6"
+                data_generator: |
+                  const ids = [
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_01_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_02_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_03_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_04_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_05_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_06_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_07_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_08_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_09_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_10_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_11_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2025_12_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_01_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_02_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_03_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_04_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_05_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_06_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_07_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_08_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_09_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_10_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_11_kwh',
+                    'sensor.saunier_duval_thelia_condens_thelia_boiler_gas_consumption_month_2026_12_kwh'
+                  ];
+                  return ids.map((id, i) => {
+                    const value = Number(hass.states[id]?.state);
+                    return { x: new Date(2025, i, 1).getTime(), y: Number.isFinite(value) ? value : null };
+                  }).filter(point => point.y !== null);
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Praca palnika – ostatnie 24 godziny
+            graph_span: 24h
+            span:
+              end: minute
+            yaxis:
+              - id: percent
+                min: 0
+                max: 100
+                decimals: 0
+            series:
+              - entity: sensor.saunier_duval_thelia_condens_thelia_burner_modulation
+                name: Modulacja
+                type: line
+                yaxis_id: percent
+                stroke_width: 2
+              - entity: sensor.saunier_duval_thelia_condens_thelia_burner_power
+                name: Moc
+                type: line
+                yaxis_id: percent
+                stroke_width: 2
+      - type: grid
+        cards:
+          - type: custom:mushroom-title-card
+            title: Performance & diagnostics
+            subtitle: Cykle, runtime i komunikacja
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_burner_starts_24h
+                name: Starty / 24 h
+                icon: mdi:counter
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_burner_starts_7d
+                name: Starty / 7 dni
+                icon: mdi:calendar-week
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_burner_starts_today
+                name: Starty dzisiaj
+                icon: mdi:calendar-today
+              - type: custom:mushroom-entity-card
+                entity: sensor.saunier_duval_thelia_condens_thelia_burner_runtime_last_cycle
+                name: Ostatni cykl (sekundy)
+                icon: mdi:timer-outline
+          - type: custom:mushroom-template-card
+            primary: Łączny czas pracy palnika
+            secondary: >-
+              {{
+              (states('sensor.saunier_duval_thelia_condens_thelia_burner_runtime_total')
+              | float(0) / 3600) | round(1) }} godzin
+            icon: mdi:clock-check-outline
+            entity: sensor.saunier_duval_thelia_condens_thelia_burner_runtime_total
+          - type: custom:mushroom-entity-card
+            entity: sensor.saunier_duval_thelia_condens_thelia_modulation_source
+            name: Źródło modulacji
+            icon: mdi:source-branch
+          - type: custom:mushroom-entity-card
+            entity: sensor.saunier_duval_thelia_condens_thelia_modulation_last_update_age
+            name: Wiek danych modulacji
+            icon: mdi:timer-sand
+          - type: custom:mushroom-entity-card
+            entity: sensor.saunier_duval_thelia_condens_thelia_status_last_update_age
+            name: Wiek danych statusu
+            icon: mdi:clock-alert-outline
+          - type: custom:mushroom-entity-card
+            entity: sensor.saunier_duval_thelia_condens_thelia_boiler_state_code
+            name: Kod stanu kotła
+            icon: mdi:information-outline
+          - type: custom:mushroom-entity-card
+            entity: sensor.saunier_duval_thelia_condens_thelia_max_flow_temp_limit
+            name: Limit temperatury zasilania
+            icon: mdi:thermometer-chevron-up
+          - type: history-graph
+            title: Temperatury – ostatnie 24 godziny
+            hours_to_show: 24
+            refresh_interval: 60
+            entities:
+              - entity: sensor.saunier_duval_thelia_condens_thelia_boiler_flow_temperature
+                name: Zasilanie
+              - entity: sensor.saunier_duval_thelia_condens_thelia_boiler_return_temperature
+                name: Powrót
+              - entity: sensor.saunier_duval_thelia_condens_thelia_outdoor_temperature
+                name: Zewnętrzna
+              - entity: sensor.saunier_duval_thelia_condens_thelia_mipro_room_temperature
+                name: Pokój MiPro

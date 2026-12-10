@@ -1,86 +1,50 @@
 # eBUS Thelia Condens Home Assistant Bridge
 
-Python tools for reading eBUS traffic from a Saunier Duval Thelia Condens boiler, decoding a focused set of telegrams, and publishing the resulting telemetry to Home Assistant over MQTT.
+A read-only eBUS bridge for Saunier Duval Thelia Condens boilers. It reads boiler and MiPro traffic through a serial eBUS adapter, decodes supported telegrams, and publishes sensor values to Home Assistant over MQTT.
 
-## What the repository does
+## Contents
 
-- Reads raw eBUS frames from a serial adapter at 2400 baud.
-- Parses known Thelia and MiPro telegrams, especially `B504`, `B509`, `B510`, `B511`, `B512`, `B516`, and `0704`.
-- Builds a live sensor model with freshness tracking, burner runtime counters, and persisted flame-cycle state.
-- Publishes Home Assistant MQTT discovery plus sensor state topics under `ebus/thelia/...`.
-- Actively polls the boiler for status, temperatures, and modulation when passive traffic is stale.
-- Reconnects after serial silence and can optionally run an external adapter reset command after repeated idle disconnects.
+- [Features and data sources](#features-and-data-sources)
+- [Install and run](#install-and-run)
+- [Configure the bridge](#configure-the-bridge)
+- [MQTT and Home Assistant](#mqtt-and-home-assistant)
+- [Gas statistics and bill estimate](#gas-statistics-and-bill-estimate)
+- [Example Lovelace dashboard](#example-lovelace-dashboard)
+- [Diagnostics and troubleshooting](#diagnostics-and-troubleshooting)
+- [Repository layout and tests](#repository-layout-and-tests)
 
-## Main entrypoints
+## Features and data sources
 
-- `main_service.py`
-  Long-running Home Assistant bridge. This is the most complete runtime path in the repo.
-- `main.py`
-  Simpler YAML-configured reader that logs parsed telegrams and current parser statistics.
-- `tools/capture.py`
-  Capture and reverse-engineering helper for raw or parsed eBUS traffic.
+The long-running Home Assistant bridge is `main_service.py`. It supports:
 
-## Telemetry currently exposed
+| Data | Source and behavior |
+| --- | --- |
+| Boiler temperatures, pressure, operating state, pump, flame, and heating/DHW flags | Passive eBUS traffic plus active `B511/00`, `B511/01`, and `B511/02` reads |
+| Room temperature | Boiler/controller `B509` traffic; its reading can differ from the value shown by MiPro |
+| Burner modulation demand | Valid `B511/02` data or a valid BAI00 `B509` D.2E00 telegram |
+| Fan speed and BAI00 diagnostics | Decoded when the relevant `B509` telegrams are present on the bus |
+| Burner starts and runtime | Calculated from flame-state changes and stored locally across bridge restarts |
+| MiPro fuel statistics | `B516` replies, when supported by the boiler firmware |
+| MiPro zone 1 temperature and humidity | Experimental, read-only `B524` probes; see [known device limitations](#known-device-limitations) |
 
-- Boiler flow temperature
-- Boiler return temperature
-- DHW tank temperature
-- Outdoor temperature
-- Room temperature from boiler and MiPro controller
-- Read-only MiPro B524 room-temperature and relative-humidity queries to candidate controller addresses `0x15` and `0x10`, when the device supports the zone 1 registers
-- Water pressure
-- Modulation demand from B511/02 response byte 1 or BAI00 register D.2E00
-- Actual burner fan speed in rpm from BAI00 register d.34 when that telegram is present on the bus
-- BAI00 diagnostic values when they are present in passive B509 traffic: primary-circuit flow (d.29), heating-pump PWM (d.15), diverter-valve position (d.35), ionisation signal level (d.44), and target fan speed (d.33)
-- Boiler state code
-- Pump status
-- Heating active and DHW active flags
-- Flame state
-- Burner starts today, last 24h, and last 7d
-- Burner runtime totals and last cycle duration
-- MiPro gas consumption counters from B516 when supported by the boiler: current and previous month, monthly history for the last 12 months, lifetime totals, daily use, and current/previous year
-- B516 gas-consumption values are saved in the bridge runtime state and published to MQTT as retained values, so they can be restored after HA or bridge restarts
-- Software-calculated daily gas use (total, heating, and DHW) from changes in the B516 lifetime counters. The current statistics cycle runs once per day, so the delta is approximately the previous 24 hours and is attributed to the date of the new snapshot; the first valid snapshot establishes a baseline.
-- Home Assistant package for an estimated gas bill whose tariff values are adjustable in Home Assistant.
-- Freshness metrics such as `boiler.status_stale`, `boiler.status_last_update_s`, and `boiler.ebus_last_seen_s`
-- A few raw helper bytes for ongoing reverse engineering
+Supported passive BAI00 diagnostics include primary-circuit flow (`d.29`), heating-pump PWM (`d.15`), diverter-valve position (`d.35`), ionisation signal (`d.44`), and target fan speed (`d.33`). These values are not actively polled by the current service; they appear only if matching traffic is seen on the bus. Actual fan speed (`d.34`) is also decoded when present.
 
-## Home Assistant gas bill estimate
+### Gas counter retention
 
-The editable tariff helpers and estimate sensor are in `home_assistant/packages/gas_bill_estimate.yaml`. Copy the file into a `packages` folder in the Home Assistant configuration directory. If packages are not enabled yet, add this under the existing `homeassistant:` section in `configuration.yaml`:
+The bridge publishes `boiler.gas_consumption*` MQTT states as retained values. It also saves persistent B516 sensor values in `config/runtime_state.json`. This gives Home Assistant the last known counters after an HA restart and lets the bridge republish them after an RPi/bridge restart. A newly deployed version must first receive a valid B516 reply to seed counters that were not present in the old runtime-state file.
 
-```yaml
-homeassistant:
-  packages: !include_dir_named packages
-```
+Software-calculated daily use is derived from changes in B516 lifetime totals. The statistics cycle runs about once per day, so the value is approximately the previous 24 hours and is assigned to the date of the new snapshot. The first valid lifetime snapshot establishes a baseline and does not produce a daily delta.
 
-Restart Home Assistant after checking its configuration. The package creates number helpers for the fixed fees, per-kWh rates, and VAT. Set their initial values once from this invoice, then change them in Home Assistant when rates change: subscription `10.02`, fixed distribution `37.82`, fuel `0.19729/kWh`, variable distribution `0.06087/kWh`, VAT `23%`. The helpers restore their last values after restart. The estimate reads `sensor.thelia_boiler_gas_consumption_this_month_kwh` from MQTT discovery and includes one month's fixed fees. If that entity has a different entity ID in your HA instance, update the reference in the package file. The energy counter is calendar-month based, so its period can differ slightly from your meter-reading period.
+## Install and run
 
-## Repository layout
+### Requirements
 
-- `ebus_core/`
-  Low-level CRC, telegram parsing, serial I/O, and query sending.
-- `thelia/`
-  Thelia-specific message definitions, parser/aggregator logic, MQTT publishing, and adapter reset helpers.
-- `config/config.yaml`
-  Config file used by the simple reader in `main.py`.
-- `tests/`
-  Automated tests plus a few manual/debug helper scripts.
-- `services/`
-  Placeholder service modules that are not the main runtime path today.
+- Python 3.9 or newer
+- A serial eBUS adapter and access to its serial device
+- An MQTT broker for Home Assistant publishing
+- `paho-mqtt` for the MQTT bridge
 
-## Requirements
-
-- Python 3.9+
-- A working eBUS serial adapter
-- Linux or Raspberry Pi style serial access for the default runtime setup
-- An MQTT broker if you want Home Assistant integration
-
-The bridge code imports `paho.mqtt.client` directly. If your environment does not already include `paho-mqtt`, install it explicitly.
-
-## Installation
-
-Create a virtual environment and install the project:
+Install the project dependencies in the same Python environment that will run the service:
 
 ```bash
 python -m venv .venv
@@ -89,113 +53,56 @@ pip install -e ".[dev]"
 pip install paho-mqtt
 ```
 
-If you are working on Windows, activate the virtual environment with:
+On Windows, activate the environment with:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 ```
 
-If you prefer the legacy requirements file, install with:
+The `pyproject.toml` dependencies install `pyserial` and PyYAML. `paho-mqtt` is currently separate from the project dependencies, so install it explicitly for `main_service.py`. A virtual environment is recommended; on a Raspberry Pi without one, make sure these packages are installed for the exact Python interpreter used by the service.
 
-```bash
-pip install -r requirements.txt
-```
+### Run the Home Assistant bridge
 
-## Configuration
-
-There are currently two configuration styles in the repo.
-
-### 1. Simple reader configuration
-
-`main.py` loads `config/config.yaml`. The shipped example includes:
-
-```yaml
-connection:
-  port: /dev/ttyAMA0
-  baudrate: 2400
-  timeout: 0.1
-  reconnect_delay: 5.0
-
-parser:
-  max_age: 300
-
-logging:
-  level: INFO
-```
-
-### 2. Home Assistant bridge configuration
-
-`main_service.py` currently uses module-level constants for its main runtime settings. Before deploying it, review and update:
-
-- `MQTT_BROKER`
-- `MQTT_PORT`
-- `MQTT_USER`
-- `MQTT_PASS`
-- `SERIAL_PORT`
-- `RUNTIME_STATE_FILE`
-- polling and reconnect intervals near the top of the file
-
-The runtime state file stores burner start and runtime counters so they survive restarts.
-
-## Running the project
-
-### Simple parser/logger
-
-```bash
-python main.py
-```
-
-If installed in editable mode, the equivalent console script is:
-
-```bash
-ebus-reader
-```
-
-### Home Assistant MQTT bridge
+From the repository root, after configuring the constants described below:
 
 ```bash
 python main_service.py
 ```
 
-What this service does at runtime:
+The service reads passive bus traffic, publishes sensor updates every few seconds, polls status/temperature/setpoints as needed, and reconnects after prolonged serial silence. B516 statistics are requested in a paced, read-only cycle about once every 24 hours. The path `config/runtime_state.json` is relative to the working directory, so run the service with the repository root as its working directory.
 
-- reads passive eBUS traffic
-- publishes Home Assistant discovery automatically
-- republishes live sensor values every few seconds
-- actively polls `B511/00`, `B511/01`, and `B511/02` when needed
-- polls B516 fuel statistics once per day in a short, paced read-only cycle
-- reconnects the serial link after long periods of bus silence
+### Other entry points
 
-### Traffic capture and reverse engineering
+The simpler YAML-configured parser/logger is separate from the MQTT bridge:
 
 ```bash
-ebus-capture -m monitor
-ebus-capture -m telegrams -c 50
-ebus-capture -m raw -d 120 -o cap.bin
+python main.py
 ```
 
-You can also run the tool directly:
+Raw traffic capture and reverse-engineering examples:
 
 ```bash
 python tools/capture.py -m monitor
+python tools/capture.py -m telegrams -c 50
+python tools/capture.py -m raw -d 120 -o cap.bin
 ```
 
-## MQTT and Home Assistant behavior
+If installed in editable mode, the console script `ebus-capture` provides the same capture tool.
 
-The MQTT bridge publishes:
+## Configure the bridge
 
-- entity discovery topics under `homeassistant/...`
-- sensor state topics under `ebus/thelia/<sensor_key>`
-- bridge availability under `ebus/thelia/status`
-- a heartbeat topic under `ebus/thelia/bridge_heartbeat`
+`main_service.py` currently uses module-level constants rather than `config/config.yaml`. Review these before running it:
 
-Discovery is sent automatically when the MQTT connection comes up. Known sensors have curated metadata, and unexpected sensor keys can still be published with inferred Home Assistant config.
+| Constant | Purpose |
+| --- | --- |
+| `MQTT_BROKER`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASS` | MQTT connection |
+| `SERIAL_PORT` | eBUS adapter device; defaults to `/dev/ttyAMA0` |
+| `RUNTIME_STATE_FILE` | Local persistent runtime state; defaults to `config/runtime_state.json` |
+| Polling and reconnect interval constants | Timing for status, B524, B516, and recovery behavior |
 
-## Optional adapter reset hook
+The active eBUS poll uses source address `0x31`; the boiler is at destination `0x08`. `config/config.yaml` is used by `main.py`, not by the long-running MQTT bridge.
 
-When the serial bus goes silent for too long, `main_service.py` can escalate from reconnecting the serial port to running an external shell command that power-cycles or resets the adapter.
-
-Supported environment variables:
+An optional adapter reset hook can run an external command after repeated idle disconnects. Configure it with these environment variables:
 
 - `EBUS_ADAPTER_RESET_COMMAND`
 - `EBUS_ADAPTER_RESET_AFTER_IDLE_DISCONNECTS`
@@ -211,9 +118,97 @@ export EBUS_ADAPTER_RESET_AFTER_IDLE_DISCONNECTS=2
 python main_service.py
 ```
 
-The command is executed through `/bin/sh -lc`, so it can be a shell command or wrapper script.
+The reset command runs through `/bin/sh -lc`.
 
-## Testing
+## MQTT and Home Assistant
+
+The bridge publishes:
+
+- Home Assistant MQTT discovery under `homeassistant/...`
+- Sensor states under `ebus/thelia/<sensor_key>`
+- Bridge availability at `ebus/thelia/status`
+- A heartbeat at `ebus/thelia/bridge_heartbeat`
+
+Discovery and bridge availability are retained. Sensor states are retained for gas-consumption entities; other sensor states are refreshed by the running bridge and may be unavailable until the next update after an HA restart.
+
+## Gas statistics and bill estimate
+
+### B516 counters
+
+When the boiler supports B516 statistics, the bridge requests total, heating, and DHW consumption for:
+
+- Lifetime totals and the current day
+- The current and previous 11 calendar months
+- The current and previous calendar years
+
+The 48-query statistics cycle is paced at roughly one request every two seconds and refreshed about once per day. Unsupported or malformed replies are ignored, so these entities appear only after valid replies from the device.
+
+### Editable bill estimate in Home Assistant
+
+The gas cost calculation lives in Home Assistant, not in the RPi bridge. The example package is [`home_assistant/packages/gas_bill_estimate.yaml`](home_assistant/packages/gas_bill_estimate.yaml). Copy **only this file** to `<HA config>/packages/gas_bill_estimate.yaml`. Do not copy the whole repository `home_assistant/packages` tree into the HA packages directory: it also contains a Lovelace dashboard export, which is not an HA configuration package.
+
+If packages are not enabled, add this under the existing `homeassistant:` section in `configuration.yaml` (do not create a duplicate `homeassistant:` key):
+
+```yaml
+homeassistant:
+  packages: !include_dir_named packages
+```
+
+Check the HA configuration and restart Home Assistant. On first setup, set the package's number helpers to the values from the supplied invoice. Enter the rates net of VAT:
+
+| HA helper | Invoice item | Initial value |
+| --- | --- | ---: |
+| `input_number.gas_subscription_net_monthly` | Subscription fee, monthly | `10.02 PLN` |
+| `input_number.gas_distribution_fixed_net_monthly` | Fixed distribution fee, monthly | `37.82 PLN` |
+| `input_number.gas_fuel_net_per_kwh` | Gas fuel, per kWh | `0.19729 PLN/kWh` |
+| `input_number.gas_distribution_variable_net_per_kwh` | Variable distribution, per kWh | `0.06087 PLN/kWh` |
+| `input_number.gas_vat_percent` | VAT | `23%` |
+
+The helpers keep their last values after HA restarts and can be changed in Home Assistant when tariff rates change. The estimate sensor is `sensor.gas_bill_estimate_this_month`. It reads `sensor.thelia_boiler_gas_consumption_this_month_kwh`, includes one full month of fixed charges, rounds the variable invoice lines to cents, and then applies VAT. At `2193 kWh`, the example rates calculate to `755.21 PLN` gross, matching the invoice.
+
+The B516 source is already in kWh, so the invoice's `11.480 kWh/m³` conversion factor is not applied again. The estimate follows a calendar month; the meter-reading period on the supplied invoice runs from the 2nd to the 1st, so dates may not align exactly. If HA has assigned a different entity ID to the B516 monthly sensor, update its references in the package file.
+
+## Example Lovelace dashboard
+
+The repository includes a raw Lovelace dashboard export at `home_assistant/packages/dashboard/ogrzewanie/dashboard_v1.yaml`. Import it as a dashboard configuration in Home Assistant; it is not an HA package. It uses Mushroom cards and ApexCharts Card, which must be installed in the frontend (for example through HACS).
+
+The dashboard references specific entity IDs and a fixed monthly chart range from January 2025 through December 2026. Adjust those IDs to match your HA entity registry and extend the chart's month list as time advances. The gas-cost estimate is available as a separate entity and is not currently included in this dashboard example.
+
+## Diagnostics and troubleshooting
+
+If the bridge runs as the `ebus-bridge` systemd service, follow its logs with:
+
+```bash
+sudo journalctl -u ebus-bridge -f
+```
+
+For B524 polling and responses:
+
+```bash
+sudo journalctl -u ebus-bridge --since "30 minutes ago" --no-pager | grep -E "MiPro B524|B524 room-controller response"
+```
+
+To capture raw traffic, stop the bridge first so the capture tool is the only process using the serial port, then run `python tools/capture.py -m monitor` or `python tools/capture.py -m raw -d 120 -o cap.bin`.
+
+### Known device limitations
+
+- B524 room-temperature query: `020003000F00`; zone 1 humidity query: `020003002800`. The bridge cycles these read-only queries across candidate destinations `0x15` and `0x10`. On the currently tested MiPro installation, all four probes returned `ack=255` with no payload, so the B524 room-temperature and humidity entities have no values. Support depends on the exact controller model and firmware.
+- Active reads for BAI00 diagnostic registers were not answered by the tested boiler. The parser can still decode `d.29`, `d.15`, `d.35`, `d.44`, and `d.33` when those telegrams occur passively.
+- The tested boiler's `B511/02` modulation byte stayed at `20%`; active BAI00 modulation reads did not provide a valid value. Treat modulation as unverified on this installation until the raw response changes or another valid source appears.
+- The boiler's B509 room-temperature reading was `20°C` while the MiPro display showed `21°C`; the values may differ because they come from different sources.
+- B516 counters depend on boiler firmware support. After installing the persistence change, the bridge needs valid B516 replies once to populate the new local snapshot.
+- Main bridge settings are hard-coded in `main_service.py`; only adapter-reset settings are read from environment variables.
+- `config/config.yaml` has database and MQTT sections for the simple reader, but the main bridge does not currently load those sections. Its database integration is not wired into the runtime.
+
+## Repository layout and tests
+
+- `ebus_core/` — serial connection, telegram framing, query handling, and CRC support.
+- `thelia/` — message definitions, parser/aggregator, MQTT discovery and publishing, and adapter reset support.
+- `home_assistant/packages/` — the editable gas-bill HA package and example dashboard export.
+- `config/` — simple-reader configuration and the runtime-state file created by the bridge.
+- `tools/` — raw traffic capture utility.
+- `tests/` — automated tests plus manual capture/debug scripts.
+- `services/` — placeholder modules; `main_service.py` is the primary MQTT bridge runtime.
 
 Run the automated tests with:
 
@@ -221,24 +216,8 @@ Run the automated tests with:
 python -m pytest -q tests
 ```
 
-The automated suite covers:
-
-- low-level frame parsing and CRC handling
-- serial query building and matching replies
-- Thelia parser and aggregator regressions
-- MQTT reconnect and publish-failure recovery
-- main service polling and idle-recovery logic
-- adapter reset controller behavior
-
-## Current limitations
-
-- `main_service.py` is configured in code rather than from YAML or environment variables, except for adapter reset options.
-- The packaged metadata is enough for the base parser, but the MQTT bridge may still need `paho-mqtt` installed explicitly depending on how you set up the environment.
-- The `database` section in `config/config.yaml` is not wired into the main bridge runtime today.
-- B516 fuel statistics depend on boiler firmware support. The bridge ignores unsupported or malformed replies, so the consumption entities appear only when the boiler returns valid statistics.
-- Active B509 diagnostic reads were not answered by this boiler (`ack=255`, no payload), so d.29, d.15, d.35, d.44, and d.33 are only decoded if they appear in passive bus traffic. Their Home Assistant entities remain unavailable until then.
-- Some files inside `tests/` are manual debugging scripts rather than normal pytest modules.
+GitHub Actions currently runs Pylint on `ebus_core`, `thelia`, and `main_service.py`; it does not validate the Home Assistant YAML package or dashboard.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [`LICENSE`](LICENSE).
