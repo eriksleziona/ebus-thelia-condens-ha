@@ -946,6 +946,13 @@ class DataAggregator:
 
         energy_kwh = round(energy_wh / 1000.0, 3)
         sensor_key = f"boiler.gas_consumption{usage_name}_{period_name}_kwh"
+        self.logger.info(
+            "B516 fuel statistics accepted sensor=%s value=%.3f kWh query=%s response=%s",
+            sensor_key,
+            energy_kwh,
+            data.hex().upper(),
+            resp.hex().upper(),
+        )
         self._set_sensor(
             sensor_key,
             energy_kwh,

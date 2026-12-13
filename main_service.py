@@ -155,6 +155,40 @@ def _process_telegrams(telegrams, parser: TheliaParser, logger: logging.Logger, 
             logger.exception("Unexpected parser failure for telegram %s", telegram)
             continue
 
+        if (
+            telegram.primary_command == 0xB5
+            and telegram.secondary_command == 0x16
+            and telegram.destination == 0x08
+            and telegram.data[:1] == b"\x10"
+        ):
+            query = telegram.data
+            response = telegram.response_data or b""
+            period = query[1] if len(query) > 1 else None
+            usage = query[5] if len(query) > 5 else None
+            requested_period = "unknown"
+            if len(query) >= 8 and period in (1, 2, 3):
+                packed_date = int.from_bytes(query[6:8], "little")
+                year = 2000 + ((packed_date >> 9) & 0x7F)
+                month = (packed_date >> 5) & 0x0F
+                day = packed_date & 0x1F
+                requested_period = (
+                    f"{year:04d}-{month:02d}-{day:02d}"
+                    if period == 1
+                    else f"{year:04d}-{month:02d}"
+                    if period == 2
+                    else f"{year:04d}"
+                )
+            logger.info(
+                "B516 fuel statistics response src=0x%02X ack=%s query=%s period=%s usage=%s requested=%s raw=%s",
+                telegram.source,
+                telegram.slave_ack,
+                query.hex().upper(),
+                period,
+                usage,
+                requested_period,
+                response.hex().upper() if response else "none",
+            )
+
         # Log every room-temperature B509 telegram, including repeated values.
         # The generic raw-candidate logger below intentionally logs only when
         # a payload changes, which hides a steady (possibly stale) reading.
